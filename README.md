@@ -58,3 +58,7 @@ ci/pipeline.sh      # خط الإثبات الكامل — 44+ مرحلة، ال
 ## Quran text
 
 `assets/quran.txt` is the Tanzil Quran Text (Simple Clean, v1.1), Copyright (C) 2007-2026 Tanzil Project, used verbatim under Creative Commons Attribution 3.0. Source: https://tanzil.net — check updates at http://tanzil.net/updates/
+
+---
+
+Part of the [CTO-DRS](https://cto-drs.com/neokey/) apps: https://cto-drs.com/neokey/ · جزء من تطبيقات [CTO-DRS](https://cto-drs.com/neokey/)
