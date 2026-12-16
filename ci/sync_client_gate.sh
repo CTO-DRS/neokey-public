@@ -11,7 +11,8 @@
 #     • audit line discipline: SYNCAUDIT carries no state content at all
 #     • file backup NSF1: round trip + wrong passphrase + header tamper + cut file
 #     • apply-time whitelist defence: planted ai_key/net_sync records are ignored
-#     • perf: collect+seal 3000-word dict ≤ 150ms, KDF within the 400ms unlock budget
+#     • perf: collect+seal 3000-word dict ≤ 280ms, KDF within the 1300ms unlock budget
+#       (S1 recalibrated with measured cross-instance spread — see SyncClientGate.java)
 #
 #   Verdict: SYNCCLIENT_GATE_OK (exit 0) / SYNCCLIENT_GATE_FAILED <reason> (exit 1).
 #   JVM-only (com.hark.neokey.SyncClientGate has zero android.*) — runs anywhere.
