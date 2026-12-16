@@ -11,12 +11,17 @@
 #                     → «hijri: القلم المعياري 1 محرم 1400هـ = 16 نوفمبر 1979م (ذهاب)»
 #
 #   Verdict: PROOF PASSED w71 3/3 ... (exit 0) / PROOF FAILED (exit 1).
+#
+#   K1-completion (W134/G3): NumSmart has been Kotlin since the first K1 wave
+#   (96d557f) — the three attacks below are the same laws in the language the
+#   file speaks (no accessors, a when-branch for the currency, a val for the
+#   epoch); the Java lines this proof used to attack no longer exist.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
 LOG=ci/w71-negative-proof.log
 GATE=ci/numsmart_gate.sh
-TARGET=src/com/hark/neokey/NumSmart.java
+TARGET=src/com/hark/neokey/NumSmart.kt
 
 save() {
   git diff --quiet -- "$TARGET" || { echo "REFUSING dirty attack target: $TARGET"; return 2; }
@@ -68,11 +73,11 @@ try() {
 }
 
 [ "$ATK" = "all" ] || [ "$ATK" = "num.group" ] && \
-  try num.group "s|if (i > 0 \&\& (d.length() - i) % 3 == 0) g.append('٬');|if (false) g.append('٬');|" 'group: التجميع الثلاثي بالفاصل «٬» (1234567→١٬٢٣٤٬٥٦٧)'
+  try num.group "s|if (i > 0 \&\& (d.length - i) % 3 == 0) g.append('٬')|if (false) g.append('٬')|" 'group: التجميع الثلاثي بالفاصل «٬» (1234567→١٬٢٣٤٬٥٦٧)'
 [ "$ATK" = "all" ] || [ "$ATK" = "num.currency" ] && \
-  try num.currency 's|if ("SAR".equals(code)) return "ر.س";|if ("SAR".equals(code)) return "ريال";|' 'currency: «١٬٢٣٤٫٥٠ ر.س» بالجدول (SAR gold)'
+  try num.currency 's|"SAR" -> "ر.س"|"SAR" -> "ريال"|' 'currency: «١٬٢٣٤٫٥٠ ر.س» بالجدول (SAR gold)'
 [ "$ATK" = "all" ] || [ "$ATK" = "num.hijri.epoch" ] && \
-  try num.hijri.epoch 's|G1979_11_16_ABS = gregAbs(1979, 11, 16);|G1979_11_16_ABS = gregAbs(1979, 11, 15);|' 'hijri: القلم المعياري 1 محرم 1400هـ = 16 نوفمبر 1979م (ذهاب)'
+  try num.hijri.epoch 's|G1979_11_16_ABS = gregAbs(1979, 11, 16)|G1979_11_16_ABS = gregAbs(1979, 11, 15)|' 'hijri: القلم المعياري 1 محرم 1400هـ = 16 نوفمبر 1979م (ذهاب)'
 
 echo "───── heal ─────" >> "$LOG"
 if [ "$FAILED" -ne 0 ] || [ "$BITES" -ne 3 ]; then

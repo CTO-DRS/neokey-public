@@ -94,9 +94,14 @@ public class CapacityLedger {
         } catch (Exception e) { check("assets.theme.shape", false); }
 
         // ---- 3. the sources are actually trimmed (no pretending) -----------------
-        String writer = new String(Files.readAllBytes(Paths.get("src/com/hark/neokey/Writer.java")), StandardCharsets.UTF_8);
+        // K1-completion (W134/G3): Writer is Kotlin — the law is read off the LIVE
+        // source. The Java regrowth form ("String[][] AR = {") can never appear in a
+        // .kt file, so the literal-matrix law is restated in the language the file
+        // speaks: a two-dimensional string literal is the regrown template bank
+        // (the loader allocates arrayOfNulls; CATS/TONES/LANGS are one-dimensional).
+        String writer = new String(Files.readAllBytes(Paths.get("src/com/hark/neokey/Writer.kt")), StandardCharsets.UTF_8);
         check("source.writer.interpreter", writer.contains("writer.templates.not_loaded")
-                && !writer.contains("String[][] AR = {")
+                && !java.util.regex.Pattern.compile("arrayOf\\(\\s*arrayOf\\(").matcher(writer).find()
                 && !writer.contains("أتقدم إليكم بهذا الخطاب"));
         String theme = new String(Files.readAllBytes(Paths.get("src/com/hark/neokey/Theme.java")), StandardCharsets.UTF_8);
         check("source.theme.loader", theme.contains("theme.phrases.count")

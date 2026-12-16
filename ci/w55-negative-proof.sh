@@ -14,7 +14,7 @@
 #                      create good floor 400 -> 4000) must bite
 #                      [device.source.guard] — the anti-rewrite guard: a floor
 #                      is never quietly re-written
-#     engine.contract— the fail-closed counter removed from src/Engines.java
+#     engine.contract— the fail-closed counter removed from src/com/hark/neokey/Engines.kt
 #                      (the contained failure no longer counted) must bite
 #                      [FAIL neg.thrower.contained] — the harness's exact-delta
 #                      law catches a silently weakened containment
@@ -64,15 +64,20 @@ one() {
         restore src/com/hark/neokey/Perf.java; return 1
       fi ;;
     engine.contract)
-      save src/com/hark/neokey/Engines.java
-      sed -i 's/catch (Throwable t) { failures.incrementAndGet(); continue; }/catch (Throwable t) { continue; }/' src/com/hark/neokey/Engines.java
+      # K1-completion (W134/G3): Engines has been Kotlin since the first K1 wave
+      # (96d557f) — the counter is failureCount.incrementAndGet() on its own
+      # line and the thrower's catch is the FIRST one (it wraps e.run). The sed
+      # neutralizes exactly that first increment; the Java one-liner this proof
+      # attacked before no longer exists anywhere in the tree.
+      save src/com/hark/neokey/Engines.kt
+      sed -i '0,/failureCount.incrementAndGet()/s/failureCount.incrementAndGet()/\/\/ proof: the contained failure no longer counted/' src/com/hark/neokey/Engines.kt
       out=$(run_harness)
       if echo "$out" | grep -q "FAIL neg.thrower.contained"; then
         echo "[engine.contract] BIT FAIL neg.thrower.contained — the exact-delta law caught the silently weakened containment"
-        restore src/com/hark/neokey/Engines.java
+        restore src/com/hark/neokey/Engines.kt
       else
         echo "[engine.contract] NO-BITE — expected FAIL neg.thrower.contained, tail:"; echo "$out" | tail -4
-        restore src/com/hark/neokey/Engines.java; return 1
+        restore src/com/hark/neokey/Engines.kt; return 1
       fi ;;
     heal)
       local o1 o2

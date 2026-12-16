@@ -90,6 +90,15 @@ else
   java -jar "$ECJ_JAR" -nowarn -source 8 -target 8 -encoding UTF-8 -cp "build/test:$JAR" -d build/test $SRC
 fi
 
+# ---- K1-completion (W134/G3): gates name sources that exist ------------------
+# A converted class keeps its name and loses its old file: a gate that opens
+# the source by path then reads nothing or crashes — and the stage list does
+# not visit every standalone gate (measured: the capacity auditor still opened
+# the Java Writer two commits after the file became Kotlin; the w55 / w71
+# proofs attacked files the first K1 wave had already converted). The census
+# rides the battery so every pipeline run and every drill sees it.
+ci/source_ref_gate.sh
+
 # ---- run: suite 1 (clipboard) + suite 2 (hot core) + suite 3 (dialect C1) + suite 4 (C2+D1 week 6) ----
 java -cp build/test:$JAR com.hark.neokey.ClipRepoTest
 java -cp build/test:$JAR com.hark.neokey.EngineHarness

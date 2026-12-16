@@ -3,7 +3,7 @@
 #
 #   W55's first deliverable is the unified engine contract, TESTED not
 #   narrated — the exit criterion is "the contract tested with a test engine":
-#     • src/Engine.java + src/Engines.java compile fresh and ride the battery
+#     • src/com/hark/neokey/Engine.kt + src/com/hark/neokey/Engines.kt compile fresh and ride the battery
 #     • the reference engine (FamilyProbe — the W56 root-family rehearsal)
 #       runs the contract end-to-end: one Ctx shape in, source-labeled Cands out
 #     • the fail-closed negatives BITE: a throwing engine, an Error-throwing
