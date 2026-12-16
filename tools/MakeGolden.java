@@ -154,7 +154,7 @@ public final class MakeGolden {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append("  \"spec\": \"NK-GOLDEN-K1 v2\",\n");
-        sb.append("  \"origin\": \"captured from the pre-conversion Java tree (S1 Day 3, blueprint 5.3) — the gold is the old code, never the imagination; v2 extends the capture to the K1-completion batch (StripAccept, EmojiHints) captured from their pre-conversion Java — the K1 entries ride along byte-identical because the live tree reproduces them (the gate's own law)\",\n");
+        sb.append("  \"origin\": \"captured from the pre-conversion Java tree (S1 Day 3, blueprint 5.3) — the gold is the old code, never the imagination; v2 extends the capture to the K1-completion batch (StripAccept, EmojiHints, Writer, OTPShield) captured from their pre-conversion Java — the K1 entries ride along byte-identical because the live tree reproduces them (the gate's own law)\",\n");
         sb.append("  \"contract\": \"ci/equivalence_gate.sh — the live tree must reproduce every output byte-exact\",\n");
         sb.append("  \"excluded\": {\n");
         sb.append("    \"TextTools.todayArabic\": \"live clock + android.icu — JVM-nondeterministic; parity carried by compile + call-shape\",\n");
@@ -494,6 +494,87 @@ public final class MakeGolden {
             for (int i = 0; i < vals.size(); i++)
                 sb.append("      \"case-").append(i).append("\": \"").append(esc(vals.get(i))).append("\"").append(i < vals.size() - 1 ? "," : "").append("\n");
         }
+        sb.append("    },\n");
+
+        // ---- Writer: the strict template-bank interpreter (K1-completion) ---------
+        // IllegalStateException is its own refusal shape (the not_loaded law) —
+        // captured here, not through refusal() which carries IllegalArgumentException.
+        sb.append("    \"Writer\": {\n");
+        {
+            List<String> vals = new ArrayList<>();
+            try {
+                Writer.variants(0, 0);
+                vals.add(v("NO-THROW (gate must bite — the not_loaded law broke)"));
+            } catch (IllegalStateException e) { vals.add(v("not_loaded: " + e.getMessage())); }
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init("A\t0\t0".getBytes(StandardCharsets.UTF_8)); } })));
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init("X\t0\t0\thello".getBytes(StandardCharsets.UTF_8)); } })));
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init("A\tx\t0\thello".getBytes(StandardCharsets.UTF_8)); } })));
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init("A\t7\t0\thello".getBytes(StandardCharsets.UTF_8)); } })));
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init("A\t0\t0\t".getBytes(StandardCharsets.UTF_8)); } })));
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init("A\t0\t1\thello".getBytes(StandardCharsets.UTF_8)); } })));
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init("A\t0\t0\ta\nA\t0\t0\tb".getBytes(StandardCharsets.UTF_8)); } })));
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init("A\t0\t0\ta\nA\t0\t1\tb\nA\t0\t2\tc\nA\t0\t3\td".getBytes(StandardCharsets.UTF_8)); } })));
+            try {
+                Writer.compose(4, 2, 0, null, null, null, 0);
+                vals.add(v("NO-THROW (gate must bite — the not_loaded law broke)"));
+            } catch (IllegalStateException e) { vals.add(v("still-not-loaded: " + e.getMessage())); }
+            final byte[] bank = Files.readAllBytes(new File("assets/writer_templates.txt").toPath());
+            String[] bl = new String(bank, StandardCharsets.UTF_8).split("\n", -1);
+            int last = -1;
+            for (int i = bl.length - 1; i >= 0; i--) if (!bl[i].isEmpty() && bl[i].charAt(0) != '#') { last = i; break; }
+            final StringBuilder oneLess = new StringBuilder();
+            for (int i = 0; i < bl.length; i++) if (i != last) oneLess.append(bl[i]).append('\n');
+            vals.add(v(refusal(new Runnable() { public void run() { Writer.init(oneLess.toString().getBytes(StandardCharsets.UTF_8)); } })));
+            Writer.init(bank);
+            StringBuilder vb = new StringBuilder();
+            for (int c = 0; c < 7; c++) vb.append(Writer.variants(c, 0)).append('/').append(Writer.variants(c, 1)).append(' ');
+            vals.add(v("variants: " + vb.toString().trim()));
+            vals.add(v(Writer.shortReplies(0)[0]) + "|" + v(Writer.shortReplies(1)[7]));
+            vals.add(v(java.util.Arrays.toString(Writer.CATS)) + "|" + java.util.Arrays.toString(Writer.TONES) + "|" + java.util.Arrays.toString(Writer.LANGS) + "|SHORT=" + Writer.SHORT);
+            for (int c = 0; c < 7; c++) for (int t = 0; t < 3; t++) for (int l = 0; l < 2; l++)
+                vals.add("c" + c + " t" + t + " l" + l + " v0: " + nl(Writer.compose(c, t, l, "أحمد", "سارة", "طلب إجازة", 0)));
+            for (int c = 0; c < 7; c++) for (int l = 0; l < 2; l++) {
+                vals.add("c" + c + " l" + l + " v-1: " + nl(Writer.compose(c, 0, l, "X", "Y", "T", -1)));
+                vals.add("c" + c + " l" + l + " vmin: " + nl(Writer.compose(c, 0, l, "X", "Y", "T", Integer.MIN_VALUE)));
+            }
+            vals.add("nulls: " + nl(Writer.compose(0, 0, 0, null, null, null, 0)));
+            vals.add("blanks: " + nl(Writer.compose(0, 0, 1, "", "  ", "   ", 0)));
+            vals.add("padded: " + nl(Writer.compose(2, 1, 0, "  أحمد  ", " سارة ", "  موضوع  ", 1)));
+            vals.add("short-en: " + nl(Writer.compose(4, 0, 1, "Bob", "Ann", "Lunch", 7)));
+            vals.add("short-neg: " + nl(Writer.compose(4, 2, 0, null, null, null, -1)));
+            vals.add("apply: " + nl(Writer.compose(3, 1, 1, "Manager", "Khalid", "Backend role", 2)));
+            vals.add("cs: " + nl(Writer.compose(1, 0, 0, "", "", "", 0)) + "||" + nl(Writer.compose(1, 1, 1, "Sara", "", "", 1)));
+            vals.add("tone2: " + nl(Writer.compose(2, 2, 0, "أحمد", "سارة", "موضوع", 0)) + "||" + nl(Writer.compose(3, 2, 1, "Amy", "Bob", "Role", 1)));
+            for (int i = 0; i < vals.size(); i++)
+                sb.append("      \"case-").append(i).append("\": \"").append(esc(vals.get(i))).append("\"").append(i < vals.size() - 1 ? "," : "").append("\n");
+        }
+        sb.append("    },\n");
+
+        // ---- OTPShield: the documented OTP envelope (W65, K1-completion) ----------
+        // the reference set IS the envelope: every row of assets/testset_otp.txt
+        // rides the gold with its verdict + the live answer (findOtp|isOtp).
+        sb.append("    \"OTPShield\": {\n");
+        {
+            List<String> vals = new ArrayList<>();
+            vals.add(v(OTPShield.DEFAULT_TIMEOUT + "/" + OTPShield.MIN_TIMEOUT + "/" + OTPShield.MAX_TIMEOUT));
+            for (int s : new int[]{0, 29, 30, 31, 59, 60, 599, 600, 601, 100000, -5, Integer.MIN_VALUE, Integer.MAX_VALUE})
+                vals.add(v("clamp(" + s + ")=" + OTPShield.clampTimeout(s)));
+            vals.add(v(OTPShield.expiryAt(1000L, 60) + "|" + OTPShield.expiryAt(1000L, 0) + "|" + OTPShield.expiryAt(-5L, 600) + "|" + OTPShield.expiryAt(Long.MAX_VALUE - 5L, 600)));
+            vals.add(v(OTPShield.isOtpAllowed(false, true) + "|" + OTPShield.isOtpAllowed(true, true) + "|" + OTPShield.isOtpAllowed(false, false) + "|" + OTPShield.isOtpAllowed(true, false)));
+            for (String x : new String[]{null, "", "   ", "776655", "776655 لا تشاركه", "0100 1234 567", "123-456", "123 456 789", "1234-5678", "12345-6789", "31-12", "رمزك ٤٥٦٧٨٩ عربي", "1234567", "123456789", "a123456b", "12 34", "12345678901", "12345", "999888777", "555-444-333", "7777 8888", "  482913  ", "123 45", "123-456-7890", "code 123456. next", "111-222", "111 222", "111-222-333", "111222333", "1-2-3", "999888", "99988 8"})
+                vals.add(v(OTPShield.findOtp(x)) + "|" + OTPShield.isOtp(x));
+            for (String line : assetLines("testset_otp.txt", 0)) {
+                if (line.startsWith("#")) continue;
+                int t = line.indexOf('\t');
+                String verdict = t > 0 ? line.substring(0, t) : "?";
+                String text = t > 0 ? line.substring(t + 1) : line;
+                vals.add("ref:" + verdict + ":" + v(OTPShield.findOtp(text)) + "|" + OTPShield.isOtp(text));
+            }
+            vals.add(v(OTPShield.due("123456", 1000L, 61000L, 60, false, true)) + "|" + OTPShield.due("123456", 1000L, 60999L, 60, false, true) + "|" + OTPShield.due("123456", 1000L, 99999L, 60, true, true) + "|" + OTPShield.due("123456", 1000L, 99999L, 60, false, false) + "|" + OTPShield.due("hello", 1000L, 99999L, 60, false, true) + "|" + OTPShield.due(null, 1000L, 99999L, 60, false, true));
+            vals.add(nl(OTPShield.auditLine("wipe", 60, 1700000000000L)) + "|" + nl(OTPShield.auditLine(null, 30, 1L)));
+            for (int i = 0; i < vals.size(); i++)
+                sb.append("      \"case-").append(i).append("\": \"").append(esc(vals.get(i))).append("\"").append(i < vals.size() - 1 ? "," : "").append("\n");
+        }
         sb.append("    }\n");
 
         sb.append("  }\n}\n");
@@ -548,6 +629,10 @@ public final class MakeGolden {
         } catch (IllegalArgumentException e) {
             return e.getMessage();
         }
+    }
+
+    private static String nl(String s) {
+        return esc(v(s)).replace("\n", "\\n").replace("\t", "\\t");   // one case per gold line: composed drafts carry newlines
     }
 
     private static String esc(String s) {
