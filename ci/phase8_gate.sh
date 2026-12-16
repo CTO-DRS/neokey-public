@@ -10,7 +10,7 @@
 #
 #     1. rebuild_gate + evaudit_gate + opverify_gate re-run green, each field
 #        pinned at its shipped baseline (no silent regression: the rebuild
-#        drill is EXACT (24 checks, 12/12 negatives, 7/7 pins, the inner
+#        drill is EXACT (24 checks, 12/12 negatives, 10/10 pins, the inner
 #        pipeline 40 stages — the shape pin re-pinned consciously at W47 when
 #        the clipio stage joined the inner profile), the evidence
 #        auditor is EXACT (19 checks, 12/12 negatives — its archive is
@@ -49,7 +49,7 @@ DEX_CEILING=610000   # W69-CEILING-RAISE (ci/capacity_ledger.tsv ceiling.raised;
 VC_MIN=2             # v0.1.0 identity reset — re-based from the phase-8 close floor (was 82)
 VN_MIN=0.2           # v0.1.0 identity reset — re-based from the phase-8 close floor (was 3.5); the historical close measurement stays pinned in release-manifest.phase8Close
 TESTS_MIN=1561       # shipped test total at phase-8 close (the mass lives in the gates)
-INNER_STAGES=41      # the drill's inner stage count: 39 pre-drill rows + evaudit + opverify (the drill and this closer omit themselves inside — INNER_OMIT); frozen so a shape change re-pins consciously — RE-PINNED 40→41 at W48 (the cliplib stage joined the inner profile, after clipio's 39→40 at W47)
+INNER_STAGES=43      # the drill's inner stage count: 41 pre-drill rows + evaudit + opverify (the drill and this closer omit themselves inside — INNER_OMIT); frozen so a shape change re-pins consciously — RE-PINNED 40→41 at W48 (cliplib joined the inner profile) — RE-PINNED 41→43 at S1/W134-G2 (equivalence + kotlingate joined the pipeline before rebuild, so the inner profile inherits both) and pins 7→10 (the Kotlin toolchain: compiler zip + stdlib + annotations, byte-pinned — the S1 commit)
 STATE=build/release/gates.env
 LOGF=build/pipeline.log
 
@@ -89,7 +89,7 @@ RB_TESTS=$(field "$RB" tests);     RB_DEX=$(field "$RB" dex | cut -d/ -f1)
 RB_VC=$(field "$RB" vc);           RB_VN=$(field "$RB" vn)
 [ "${RB_CHK:-0}"     = 24 ]        || fail "rebuild checks ${RB_CHK:-0} != 24 (the gate's check inventory moved)"
 [ "${RB_NEG:-0/0}"   = "12/12" ]   || fail "rebuild negatives $RB_NEG != 12/12 (a check stopped biting)"
-[ "${RB_PINS:-0/0}"  = "7/7" ]     || fail "rebuild pins ${RB_PINS:-0/0} != 7/7 (the toolchain anchor moved)"
+[ "${RB_PINS:-0/0}"  = "10/10" ]   || fail "rebuild pins ${RB_PINS:-0/0} != 10/10 (the toolchain anchor moved)"
 [ "${RB_STAGES:-0}"  = "$INNER_STAGES" ] || fail "rebuild stages ${RB_STAGES:-0} != $INNER_STAGES (the inner shape moved — re-pin the close consciously)"
 [ "${RB_VC:-0}"      -ge "$VC_MIN" ] || fail "rebuild artifact vc ${RB_VC:-0} < $VC_MIN"
 case "${RB_VN:-0}" in 0.[1-9]*|[1-9].*) ;; *) fail "rebuild artifact vn ${RB_VN:-?} < $VN_MIN";; esac
