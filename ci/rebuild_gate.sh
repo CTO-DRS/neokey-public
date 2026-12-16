@@ -107,13 +107,14 @@ field() { echo "$1" | sed -E "s/.* $2=([^ ]+).*/\1/"; }
 CHK=$(field "$GATE_LINE" checks);     NEG=$(echo "$GATE_LINE" | grep -oE 'negatives=[0-9]+/[0-9]+' | cut -d= -f2)
 TPF=$(field "$GATE_LINE" tests);      DEX=$(field "$GATE_LINE" dex | cut -d/ -f1)
 STAGES=$(field "$GATE_LINE" stages)
+PINS=$(field "$DRILL_LINE" pins)
 mkdir -p build/release; [ -f "$STATE" ] || : > "$STATE"
 sed -i '/^REBUILD_/d' "$STATE"
 {
   echo "REBUILD_GATE=OK"
   echo "REBUILD_CHECKS=$CHK"
   echo "REBUILD_NEGATIVES=$NEG"
-  echo "REBUILD_PINS=7/7"
+  echo "REBUILD_PINS=$PINS"
   echo "REBUILD_STAGES=$STAGES"
   echo "REBUILD_TESTS=$TPF"
   echo "REBUILD_DEX=$DEX"
