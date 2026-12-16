@@ -26,11 +26,18 @@ cd "$(dirname "$0")/.."
 
 OUT=build/numsmartgate; rm -rf "$OUT"; mkdir -p "$OUT"
 # NOTE: no tools/android.jar here ON PURPOSE — the purity proof (header).
-java -jar tools/ecj.jar -nowarn -source 8 -target 8 -encoding UTF-8 -d "$OUT" \
-  src/com/hark/neokey/NumSmart.java tests/com/hark/neokey/NumSmartTest.java 2>&1 \
+# S1 (W134/G2): NumSmart rides the K1 Kotlin wave — kotlinc compiles the .kt
+# (parsing the test .java for resolution) BEFORE ecj compiles the test alone;
+# the purity law is unchanged: NO android.jar on any classpath here.
+KT_LIB=tools/kotlin-stdlib.jar
+command -v kotlinc >/dev/null 2>&1 || { echo "NUMGATE_FAILED kotlinc absent (docs/R8.md §tools)"; exit 1; }
+kotlinc -nowarn -jvm-target 21 -d "$OUT" src/com/hark/neokey/NumSmart.kt tests/com/hark/neokey/NumSmartTest.java 2>&1 \
+  || { echo "NUMGATE_FAILED kotlinc (purity break? an android.* import bites here)"; exit 1; }
+java -jar tools/ecj.jar -nowarn -source 8 -target 8 -encoding UTF-8 -cp "$OUT:$KT_LIB" -d "$OUT" \
+  tests/com/hark/neokey/NumSmartTest.java 2>&1 \
   || { echo "NUMGATE_FAILED compile (purity break? an android.* import bites here)"; exit 1; }
 
-BAT=$(java -cp "$OUT" com.hark.neokey.NumSmartTest 2>&1)
+BAT=$(java -cp "$OUT:$KT_LIB" com.hark.neokey.NumSmartTest 2>&1)
 RC=$?
 echo "$BAT" | grep -E '^(PASS|FAIL) |^RESULT ' || true
 SUM=$(echo "$BAT" | grep -oE 'RESULT [0-9]+ passed, [0-9]+ failed' | tail -1)
@@ -44,7 +51,7 @@ GLUE=$(grep -c 'NumSmart.normalizeDigits\|NumSmart.toArabicIndic\|NumSmart.toHij
 [ "$GLUE" -ge 2 ] || { echo "NUMGATE_FAILED glue ($GLUE — the Writer toolbar row lost its pure-core calls)"; exit 1; }
 
 # the currency table stays exactly six documented codes (no silent growth)
-SYMS=$(grep -cE 'if \("[A-Z]{3}"\.equals\(code\)\) return ' src/com/hark/neokey/NumSmart.java)
+SYMS=$(grep -cE '"[A-Z]{3}" -> "' src/com/hark/neokey/NumSmart.kt)
 [ "$SYMS" = "6" ] || { echo "NUMGATE_FAILED currencies ($SYMS != 6 — the currency table moved silently)"; exit 1; }
 
 # zero binary assets: the committed assets tree is untouched

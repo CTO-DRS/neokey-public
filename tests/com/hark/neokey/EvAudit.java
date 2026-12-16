@@ -147,6 +147,7 @@ public class EvAudit {
         {"KSDRILLGATE_OK", "ksdrill-negative-proof.log"},
         {"ENTGATE_OK", "entitlement-negative-proof.log"},
         {"OPVERIFYGATE_OK", "opverify-negative-proof.log"},
+        {"EQUIVALENCE_OK", "equivalence-negative-proof.log"},
         // PHASE8_OK يُستثنى قصداً (درس W39 الآن لصنفين): إغلاق phase8 يعيد
         // تشغيل هذا المدقّق داخل كل استدعاء، وإثباته يُكتب بتشغيل الإغلاق
         // ذاته — مطلبه داخل الأرشيف مرجع ذاتي لا يمكن الوفاء به إلا بالتزوير،

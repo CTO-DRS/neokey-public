@@ -44,7 +44,7 @@ STATE=build/release/gates.env
 LOGF=build/pipeline.log
 
 # ---- 0: THE ANCHOR — المرجع = المنشور ----------------------------------------
-# the week's published identity + the nine toolchain pins (single written
+# the week's published identity + the ten toolchain pins (single written
 # source: this file; the drill and RebuildGate.java receive them from here)
 PUB_VC=3
 PUB_VN=0.3.0
@@ -56,7 +56,8 @@ slf4j-api.jar 7e1446499b359675d8aabe6af2de86b85e72ae8a2a932c0b40d0e5ba57097439
 ecj.jar 74c93172475fee0cd4e6eefb44233516dd40525642da35d009146d97ea598229
 aapt2 d0c30c343c61bfdc837abd02e195741dba7407bcb61ca34e037bcc1dc26ea06c
 kotlin-compiler-2.5.0.zip eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
-kotlin-stdlib.jar 6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7"
+kotlin-stdlib.jar 6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7
+kotlin-annotations.jar ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"
 
 VC=$(grep -o 'versionCode="[0-9]*"' AndroidManifest.xml | grep -o '[0-9]*')
 VN=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
@@ -65,7 +66,7 @@ VN=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
 
 mkdir -p build
 echo "$PINS" | grep -E '^[a-z0-9.-]+ [0-9a-f]{64}$' > build/rebuild-pins.txt
-[ "$(wc -l < build/rebuild-pins.txt)" = "9" ] || fail "pins.manifest_shape (the anchor must print exactly nine pins)"
+[ "$(wc -l < build/rebuild-pins.txt)" = "10" ] || fail "pins.manifest_shape (the anchor must print exactly ten pins)"
 
 # ---- 1: THE DRILL — fresh, no cached verdicts ---------------------------------
 DOUT=$(ci/rebuild.sh 2>&1); DRC=$?

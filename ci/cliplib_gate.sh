@@ -36,7 +36,25 @@ SQLITE=$(find_jar sqlite-jdbc.jar) || { echo "CLIPLIB_GATE_FAILED no sqlite-jdbc
 SLF4J=$(find_jar slf4j-api.jar || true); CP="$SQLITE:${SLF4J:-$SQLITE}"
 
 OUT=build/cliplibgate; mkdir -p "$OUT"
-SRC="src/com/hark/neokey/ClipItem.java src/com/hark/neokey/ClipRepo.java src/com/hark/neokey/ClipNorm.java src/com/hark/neokey/ClipText.java src/com/hark/neokey/ClipIO.java tests/com/hark/neokey/ClipRepoTest.java tests/com/hark/neokey/ClipIOTest.java"
+SRC="src/com/hark/neokey/ClipItem.java src/com/hark/neokey/ClipRepo.java src/com/hark/neokey/ClipNorm.kt src/com/hark/neokey/ClipText.kt src/com/hark/neokey/ClipIO.java tests/com/hark/neokey/ClipRepoTest.java tests/com/hark/neokey/ClipIOTest.java"
+# S1 (W134/G2): the K1 wave made the tree mixed — the SRC list may name converted
+# files by their old .java path; the prelude splits the Kotlin part out, compiles
+# it FIRST with kotlinc (which parses the .java siblings for resolution), and
+# hands javac/java the Kotlin classes + the stdlib through $KTCP.
+KT_LIB=$(find_jar kotlin-stdlib.jar 2>/dev/null || true)
+KT_FILES=""
+JAVA_FILES=""
+for f in $SRC; do
+  if [ "${f##*.}" = "kt" ]; then KT_FILES="$KT_FILES $f"; else JAVA_FILES="$JAVA_FILES $f"; fi
+done
+SRC="$JAVA_FILES"
+if [ -n "$KT_FILES" ]; then
+  command -v kotlinc >/dev/null 2>&1 || { echo "$(basename "$0") FAILED: src carries .kt but kotlinc absent (docs/R8.md §tools)"; exit 1; }
+  kotlinc -nowarn -classpath "$CP" -jvm-target 21 -d "$OUT" $KT_FILES $SRC 2>&1 || { echo "$(basename "$0") FAILED kotlinc (purity break? an android.* import bites here)"; exit 1; }
+  KTCP="$OUT:${KT_LIB:-}"
+  CP="$KTCP:$CP"
+fi
+
 if command -v javac >/dev/null 2>&1; then
   javac -nowarn -encoding UTF-8 -cp "$CP" -d "$OUT" $SRC 2>&1
 else

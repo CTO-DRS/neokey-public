@@ -43,8 +43,26 @@ find_jar() {
 OUT=build/nudgegate; mkdir -p "$OUT"
 SJ=$(find_jar sqlite-jdbc.jar); LJ=$(find_jar slf4j-api.jar)
 JARS="$SJ:$LJ"
-SRC="src/com/hark/neokey/Engine.java src/com/hark/neokey/Engines.java src/com/hark/neokey/GrammarNudge.java \
+SRC="src/com/hark/neokey/Engine.kt src/com/hark/neokey/Engines.kt src/com/hark/neokey/GrammarNudge.java \
  tests/com/hark/neokey/GrammarNudgeTest.java"
+# S1 (W134/G2): the K1 wave made the tree mixed — the SRC list may name converted
+# files by their old .java path; the prelude splits the Kotlin part out, compiles
+# it FIRST with kotlinc (which parses the .java siblings for resolution), and
+# hands javac/java the Kotlin classes + the stdlib through $KTCP.
+KT_LIB=$(find_jar kotlin-stdlib.jar 2>/dev/null || true)
+KT_FILES=""
+JAVA_FILES=""
+for f in $SRC; do
+  if [ "${f##*.}" = "kt" ]; then KT_FILES="$KT_FILES $f"; else JAVA_FILES="$JAVA_FILES $f"; fi
+done
+SRC="$JAVA_FILES"
+if [ -n "$KT_FILES" ]; then
+  command -v kotlinc >/dev/null 2>&1 || { echo "$(basename "$0") FAILED: src carries .kt but kotlinc absent (docs/R8.md §tools)"; exit 1; }
+  kotlinc -nowarn -classpath "$JARS" -jvm-target 21 -d "$OUT" $KT_FILES $SRC 2>&1 || { echo "$(basename "$0") FAILED kotlinc (purity break? an android.* import bites here)"; exit 1; }
+  KTCP="$OUT:${KT_LIB:-}"
+  JARS="$KTCP:$JARS"
+fi
+
 if command -v javac >/dev/null 2>&1; then
   javac -nowarn -encoding UTF-8 -cp "$JARS" -d "$OUT" $SRC 2>&1
 else

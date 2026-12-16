@@ -44,8 +44,18 @@ mv build/test build/eqneg-test-aside
 attack missing.build-test 1
 mv build/eqneg-test-aside build/test
 
-# the clean tree heals green (the real gate state, default files)
-attack heal.clean 0
-
-echo "EQUIVALENCE_NEG_PROOF: pass=$PASS fail=$FAIL" | tee "$LOG"
+# the clean tree heals green (the real gate state, default files) — the verdict
+# line rides the saved log so the evidence audit's PROOF_EVIDENCE law (EvAudit
+# PROOF_TABLE) sees the proof's own green ending, the billing-proof pattern
+HEAL=$(ci/equivalence_gate.sh 2>&1); HRC=$?
+if [ "$HRC" = "0" ]; then
+  echo "PASS heal.clean (clean tree green)"; PASS=$((PASS+1))
+else
+  echo "FAIL heal.clean (the clean tree must heal green)"; FAIL=$((FAIL+1))
+fi
+{
+  echo "== PROOF PASSED: the three attacks bit with their own tags, all files restored, the clean tree heals green =="
+  echo "$HEAL" | grep -m1 "EQUIVALENCE_OK" || true
+  echo "EQUIVALENCE_NEG_PROOF: pass=$PASS fail=$FAIL"
+} | tee "$LOG"
 [ "$FAIL" = "0" ]

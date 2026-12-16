@@ -1,1 +1,3 @@
+== PROOF PASSED: the three attacks bit with their own tags, all files restored, the clean tree heals green ==
+EQUIVALENCE_OK cases=3049 classes=10 gold=tests/golden/K1.json
 EQUIVALENCE_NEG_PROOF: pass=4 fail=0

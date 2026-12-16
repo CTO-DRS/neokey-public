@@ -25,15 +25,32 @@ find_jar() {
 }
 
 OUT=build/dialectadaptgate; mkdir -p "$OUT"
-SRC="tests/com/hark/neokey/DialectAdaptGate.java tests/com/hark/neokey/DialectAdaptTest.java src/com/hark/neokey/DialectAdapt.java src/com/hark/neokey/Dialect.java src/com/hark/neokey/SmartSwitch.java"
+SRC="tests/com/hark/neokey/DialectAdaptGate.java tests/com/hark/neokey/DialectAdaptTest.java src/com/hark/neokey/DialectAdapt.java src/com/hark/neokey/Dialect.java src/com/hark/neokey/SmartSwitch.kt"
+# S1 (W134/G2): the K1 wave made the tree mixed — the SRC list may name converted
+# files by their old .java path; the prelude splits the Kotlin part out, compiles
+# it FIRST with kotlinc (which parses the .java siblings for resolution), and
+# hands javac/java the Kotlin classes + the stdlib through $KTCP.
+KT_LIB=$(find_jar kotlin-stdlib.jar 2>/dev/null || true)
+KT_FILES=""
+JAVA_FILES=""
+for f in $SRC; do
+  if [ "${f##*.}" = "kt" ]; then KT_FILES="$KT_FILES $f"; else JAVA_FILES="$JAVA_FILES $f"; fi
+done
+SRC="$JAVA_FILES"
+if [ -n "$KT_FILES" ]; then
+  command -v kotlinc >/dev/null 2>&1 || { echo "$(basename "$0") FAILED: src carries .kt but kotlinc absent (docs/R8.md §tools)"; exit 1; }
+  kotlinc -nowarn -jvm-target 21 -d "$OUT" $KT_FILES $SRC 2>&1 || { echo "$(basename "$0") FAILED kotlinc (purity break? an android.* import bites here)"; exit 1; }
+  KTCP="$OUT:${KT_LIB:-}"
+fi
+
 if command -v javac >/dev/null 2>&1; then
-  javac -nowarn -encoding UTF-8 -d "$OUT" $SRC 2>&1
+  javac -nowarn -encoding UTF-8 -cp "$KTCP" -d "$OUT" $SRC 2>&1
 else
   ECJ_JAR=$(find_jar ecj.jar) || { echo "DIALECTADAPT_FAILED no javac and no ecj.jar in ./tools"; exit 1; }
-  java -jar "$ECJ_JAR" -nowarn -source 8 -target 8 -encoding UTF-8 -d "$OUT" $SRC 2>&1
+  java -jar "$ECJ_JAR" -nowarn -source 8 -target 8 -encoding UTF-8 -cp "$KTCP" -d "$OUT" $SRC 2>&1
 fi || { echo "DIALECTADAPT_FAILED compile"; exit 1; }
 
-java -cp "$OUT" com.hark.neokey.DialectAdaptGate
+java -cp "$KTCP" com.hark.neokey.DialectAdaptGate
 rc=$?
 [ $rc -eq 0 ] && echo "DIALECTADAPT OK" || echo "DIALECTADAPT FAILED (rc=$rc)"
 exit $rc

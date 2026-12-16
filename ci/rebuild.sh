@@ -62,6 +62,9 @@ if [ "${1:-}" = "provision" ]; then
   if [ ! -f tools/kotlin-stdlib.jar ]; then
     cp tools/kotlinc/kotlinc/lib/kotlin-stdlib.jar tools/kotlin-stdlib.jar && echo "provisioned kotlin-stdlib.jar (extracted from the pinned compiler zip)"
   fi
+  if [ ! -f tools/kotlin-annotations.jar ]; then
+    cp tools/kotlinc/kotlinc/lib/annotations-13.0.jar tools/kotlin-annotations.jar && echo "provisioned kotlin-annotations.jar (extracted from the pinned compiler zip)"
+  fi
   if [ ! -f tools/android.jar ]; then
     curl -fsSL --retry 3 --retry-all-errors -o /tmp/platform-36.zip https://dl.google.com/android/repository/platform-36_r02.zip \
       && unzip -o -q /tmp/platform-36.zip "android-36/android.jar" -d /tmp/p36x \

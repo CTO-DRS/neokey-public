@@ -62,7 +62,7 @@ public class RebuildGate {
     static final String[] TOOL_NAMES = {
         "r8.jar", "android.jar", "apksig.jar", "sqlite-jdbc.jar",
         "slf4j-api.jar", "ecj.jar", "aapt2",
-        "kotlin-compiler-2.5.0.zip", "kotlin-stdlib.jar"
+        "kotlin-compiler-2.5.0.zip", "kotlin-stdlib.jar", "kotlin-annotations.jar"
     };
 
     static int checks, reg, negPass, negTotal;

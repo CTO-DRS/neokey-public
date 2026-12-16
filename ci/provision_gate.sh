@@ -65,7 +65,30 @@ SRC="tests/com/hark/neokey/Provision.java tests/com/hark/neokey/ProvisionGate.ja
  src/com/hark/neokey/SyncState.java src/com/hark/neokey/SyncClient.java src/com/hark/neokey/NetGate.java \
  src/com/hark/neokey/StoreUi.java src/com/hark/neokey/PaymentProvider.java src/com/hark/neokey/Economy.java src/com/hark/neokey/ThemePack.java \
  src/com/hark/neokey/Dictionary.java src/com/hark/neokey/DictSign.java src/com/hark/neokey/CommunityDict.java \
- src/com/hark/neokey/ArabicFixes.java src/com/hark/neokey/Exceptions.java $STUBS"
+ src/com/hark/neokey/ArabicFixes.kt src/com/hark/neokey/Exceptions.kt $STUBS"
+# S1 (W134/G2): the K1 wave made the tree mixed — the SRC list may name converted
+# files by their old .java path; the prelude splits the Kotlin part out, compiles
+# it FIRST with kotlinc (which parses the .java siblings for resolution), and
+# hands javac/java the Kotlin classes + the stdlib through $KTCP.
+KT_LIB=$(find_jar kotlin-stdlib.jar 2>/dev/null || true)
+KT_FILES=""
+JAVA_FILES=""
+for f in $SRC; do
+  if [ "${f##*.}" = "kt" ]; then KT_FILES="$KT_FILES $f"; else JAVA_FILES="$JAVA_FILES $f"; fi
+done
+SRC="$JAVA_FILES"
+if [ -n "$KT_FILES" ]; then
+  command -v kotlinc >/dev/null 2>&1 || { echo "$(basename "$0") FAILED: src carries .kt but kotlinc absent (docs/R8.md §tools)"; exit 1; }
+  kotlinc -nowarn -jvm-target 21 -d "$OUT" $KT_FILES $SRC 2>&1 || { echo "$(basename "$0") FAILED kotlinc (purity break? an android.* import bites here)"; exit 1; }
+  KTCP="$OUT:${KT_LIB:-}"
+  # the flag-form CP (AJ mode: "-cp tools/android.jar") keeps leading — the Kotlin
+  # classes + stdlib ride the SAME -cp value; the empty CP (pure mode) becomes one
+  case "$CP" in
+    "-cp "*) CP="$CP:$OUT:${KT_LIB:-}" ;;
+    "")      CP="-cp $OUT:${KT_LIB:-}" ;;
+  esac
+fi
+
 if command -v javac >/dev/null 2>&1; then
   javac -nowarn -encoding UTF-8 $CP -d "$OUT" $SRC 2>&1
 else
@@ -80,7 +103,7 @@ done
 [ -f "tests/tls/arena-server.p12" ] || fail "fixtures (tests/tls/arena-server.p12 missing — the anchor)"
 
 # ---- 3: THE GATE — the anchor is the FIRST barrier, then every negative bites -
-java -cp "$OUT" com.hark.neokey.ProvisionGate || exit 1
+java -cp "$KTCP" com.hark.neokey.ProvisionGate || exit 1
 
 # ---- 4: the recovery simulation (the operator's deploy step, rehearsed) -------
 mkdir -p build/provision
@@ -100,7 +123,7 @@ chmod 600 build/provision/deployed.p12
 PWP=prov-pass-2026   # drill password — documented ON PURPOSE in tests/provision/README.md
 keytool -exportcert -keystore tests/provision/ca.p12 -alias nk-ca -storepass "$PWP" \
   -rfc -file build/provision/expected-ca.pem >/dev/null 2>&1 || fail "drill (expected-CA export)"
-DRILL_OUT=$(java -cp "$OUT" com.hark.neokey.Provision \
+DRILL_OUT=$(java -cp "$KTCP" com.hark.neokey.Provision \
       build/provision/deployed.p12 prov-pass-2026 sync sync.neokey.test \
       --ca build/provision/expected-ca.pem --statement build/provision/provision-statement.json 2>&1)
 echo "$DRILL_OUT"
