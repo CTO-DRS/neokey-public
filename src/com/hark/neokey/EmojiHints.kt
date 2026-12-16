@@ -1,17 +1,18 @@
-package com.hark.neokey;
+package com.hark.neokey
 
-import java.util.HashMap;
-import java.util.Map;
+/** Suggests an emoji for common Arabic / English words.
+ *
+ *  S1 موجة استكمال K1 — النسخة الكوتلنية: نفس الحزمة والاسم، خريطة ثابتة
+ *  بنفس ترتيب التهيئة (الحقل ثم الكتلة الساكنة)، الدلالة محفوظة بايت-ببايت
+ *  مقابل الذهب الموسّع الملتقط من Java قبل التحويل (3075 حالة). */
+object EmojiHints {
+    private val MAP = HashMap<String, String>()
 
-/** Suggests an emoji for common Arabic / English words. */
-final class EmojiHints {
-    private static final Map<String, String> MAP = new HashMap<>();
-
-    private static void add(String emoji, String... words) {
-        for (String w : words) MAP.put(Dictionary.norm(w), emoji);
+    private fun add(emoji: String, vararg words: String) {
+        for (w in words) MAP[Dictionary.norm(w)] = emoji
     }
 
-    static {
+    init {
         add("❤️", "حب", "احبك", "أحبك", "حبيبي", "حبيبتي", "قلبي", "love", "heart");
         add("😂", "هههه", "ههههه", "هههههه", "ضحك", "lol", "haha", "hahaha", "funny");
         add("😍", "جميل", "حلو", "روعة", "رائع", "beautiful", "amazing", "wow");
@@ -52,8 +53,9 @@ final class EmojiHints {
         add("🌧️", "مطر", "rain");
     }
 
-    static String forWord(String w) {
-        if (w == null || w.isEmpty()) return null;
-        return MAP.get(Dictionary.norm(w));
+    @JvmStatic
+    fun forWord(w: String?): String? {
+        if (w == null || w.isEmpty()) return null
+        return MAP[Dictionary.norm(w)]
     }
 }

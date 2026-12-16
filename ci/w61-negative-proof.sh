@@ -21,7 +21,7 @@ cd "$(dirname "$0")/.."
 
 LOG=ci/w61-negative-proof.log
 GATE=ci/strip_gate.sh
-TARGET=src/com/hark/neokey/StripAccept.java
+TARGET=src/com/hark/neokey/StripAccept.kt
 
 save() {
   git diff --quiet -- "$TARGET" || { echo "REFUSING dirty attack target: $TARGET"; return 2; }
@@ -75,9 +75,9 @@ try() {
 [ "$ATK" = "all" ] || [ "$ATK" = "acc.truth" ] && \
   try acc.truth 's/if (!known) s = STRIP;/if (!known) s = CLIP;/' 'accept: المجهول/الفارغ/null'
 [ "$ATK" = "all" ] || [ "$ATK" = "acc.wipe" ] && \
-  try acc.wipe 's/public void wipe() { counts.clear(); }/public void wipe() { }/' 'wipe: serialize() == ""'
+  try acc.wipe 's/fun wipe() { counts.clear() }/fun wipe() { }/' 'wipe: serialize() == ""'
 [ "$ATK" = "all" ] || [ "$ATK" = "acc.feed" ] && \
-  try acc.feed 's/if (engine != null && word != null && !word.isEmpty()) engine.learn(word, day);/if (false) engine.learn(word, day);/' 'the documented acceptance feed'
+  try acc.feed 's/engine.learn(word, day)/return/' 'the documented acceptance feed'
 
 echo "───── heal ─────" >> "$LOG"
 if [ "$FAILED" -ne 0 ] || [ "$BITES" -ne 3 ]; then

@@ -68,10 +68,10 @@ if [ -n "$KT_FILES" ]; then
   unzip -qo tools/kotlin-stdlib.jar -d build/test
 fi
 SRC="src/com/hark/neokey/ClipItem.java src/com/hark/neokey/ClipRepo.java src/com/hark/neokey/ClipIO.java \
- src/com/hark/neokey/Dictionary.java src/com/hark/neokey/EmojiHints.java \
+ src/com/hark/neokey/Dictionary.java \
  src/com/hark/neokey/EmojiSearch.java src/com/hark/neokey/Writer.java src/com/hark/neokey/Decor.java src/com/hark/neokey/Integrity.java src/com/hark/neokey/CrashReport.java src/com/hark/neokey/Feedback.java src/com/hark/neokey/Correction2.java src/com/hark/neokey/SendPreview.java \
  src/com/hark/neokey/NQF.java src/com/hark/neokey/NNet.java src/com/hark/neokey/Predictor.java \
- src/com/hark/neokey/RootEngine.java src/com/hark/neokey/TashkeelEngine.java src/com/hark/neokey/GrammarNudge.java src/com/hark/neokey/AdaptEngine.java src/com/hark/neokey/StripAccept.java src/com/hark/neokey/AirSeal.java src/com/hark/neokey/OTPShield.java src/com/hark/neokey/IntegrityCert.java src/com/hark/neokey/PanicWipe.java src/com/hark/neokey/ClarityMeter.java src/com/hark/neokey/GenThemes.java src/com/hark/neokey/AACBoard.java src/com/hark/neokey/DialectPack.java src/com/hark/neokey/ThemeChannel.java src/com/hark/neokey/SyncV2.java src/com/hark/neokey/StoreV2.java \
+ src/com/hark/neokey/RootEngine.java src/com/hark/neokey/TashkeelEngine.java src/com/hark/neokey/GrammarNudge.java src/com/hark/neokey/AdaptEngine.java src/com/hark/neokey/AirSeal.java src/com/hark/neokey/OTPShield.java src/com/hark/neokey/IntegrityCert.java src/com/hark/neokey/PanicWipe.java src/com/hark/neokey/ClarityMeter.java src/com/hark/neokey/GenThemes.java src/com/hark/neokey/AACBoard.java src/com/hark/neokey/DialectPack.java src/com/hark/neokey/ThemeChannel.java src/com/hark/neokey/SyncV2.java src/com/hark/neokey/StoreV2.java \
  src/com/hark/neokey/Dialect.java src/com/hark/neokey/Assistant.java src/com/hark/neokey/NetGate.java \
  src/com/hark/neokey/KeyGuard.java \
  src/com/hark/neokey/DialectAdapt.java src/com/hark/neokey/Motion.java \

@@ -23,7 +23,7 @@ find_jar() {
 }
 
 OUT=build/stripgate; mkdir -p "$OUT"
-SRC="tests/com/hark/neokey/StripGate.java tests/com/hark/neokey/StripAcceptTest.java src/com/hark/neokey/StripAccept.java src/com/hark/neokey/AdaptEngine.java src/com/hark/neokey/Engine.kt"
+SRC="tests/com/hark/neokey/StripGate.java tests/com/hark/neokey/StripAcceptTest.java src/com/hark/neokey/StripAccept.kt src/com/hark/neokey/AdaptEngine.java src/com/hark/neokey/Engine.kt"
 # S1 (W134/G2): the K1 wave made the tree mixed — the SRC list may name converted
 # files by their old .java path; the prelude splits the Kotlin part out, compiles
 # it FIRST with kotlinc (which parses the .java siblings for resolution), and
