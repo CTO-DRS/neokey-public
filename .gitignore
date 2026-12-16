@@ -24,3 +24,8 @@ ci/__pycache__/
 # W133: Gradle project-local cache/state — the wrapper is committed, the cache is not
 .gradle/
 gradle-migration/.gradle/
+.gradle/
+gradle-migration/.gradle/
+tools/kotlinc/
+tools/kotlin-compiler-2.5.0.zip
+tools/kotlin-annotations.jar

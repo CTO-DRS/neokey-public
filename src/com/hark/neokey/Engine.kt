@@ -1,4 +1,4 @@
-package com.hark.neokey;
+package com.hark.neokey
 
 /**
  * Engine — the W55 unified contract for the deep-Arabic language engines
@@ -6,6 +6,12 @@ package com.hark.neokey;
  * and AdaptEngine (W60) all implement this ONE shape — integration, not fork
  * (law 9). Pure logic, zero android.* — JVM-tested exactly as shipped (the
  * Predictor/Integrity discipline).
+ *
+ * Converted Java→Kotlin in sprint S1 (migration wave K1, batch 1) — under the
+ * golden-equivalence gate (tests/golden/K1.json, ci/equivalence_gate.sh): the
+ * JVM-level shape (Engine.Ctx / Engine.Cand fields, `String[] run`, the
+ * constructor's null-normalization, equals/hashCode/toString contracts) is
+ * preserved for the remaining Java callers (the engines of wave K2 stay Java).
  *
  * The contract's laws:
  *   • ONE input shape: Ctx (prev2/prev1/composing) — no engine invents its own
@@ -21,43 +27,40 @@ package com.hark.neokey;
  *   • PRIVACY: the context is transient — nothing stored, nothing logged,
  *     nothing sent (law 8).
  */
-public interface Engine {
+interface Engine {
 
     /** The source label stamped on every candidate this engine emits. */
-    String id();
+    fun id(): String
 
     /**
      * Candidates for the context, best first; may be empty; never null by
      * convention — null and any illegal shape are contained by the dispatcher,
      * never shipped to the strip.
      */
-    String[] run(Ctx ctx);
+    fun run(ctx: Ctx): Array<String>?
 
     /** The unified input context — one shape for every engine, transient by law. */
-    final class Ctx {
-        public final String prev2, prev1, composing;
-        public Ctx(String prev2, String prev1, String composing) {
-            this.prev2 = prev2 == null ? "" : prev2;
-            this.prev1 = prev1 == null ? "" : prev1;
-            this.composing = composing == null ? "" : composing;
-        }
+    class Ctx(prev2: String?, prev1: String?, composing: String?) {
+        /** Normalized exactly like the Java constructor: a null never enters an engine. */
+        @JvmField val prev2: String = prev2 ?: ""
+        @JvmField val prev1: String = prev1 ?: ""
+        @JvmField val composing: String = composing ?: ""
+
         /** Lengths only — the words themselves are never stringified (privacy law). */
-        public String toString() {
-            return "ctx(" + prev2.length() + "," + prev1.length() + "," + composing.length() + ")";
-        }
+        override fun toString(): String =
+            "ctx(" + prev2.length + "," + prev1.length + "," + composing.length + ")"
     }
 
     /** A source-labeled candidate (the W60 badge primitive). */
-    final class Cand {
-        public final String text, source;
-        public Cand(String text, String source) {
-            this.text = text == null ? "" : text;
-            this.source = source == null ? "" : source;
-        }
-        public boolean equals(Object o) {
-            return o instanceof Cand && ((Cand) o).text.equals(text) && ((Cand) o).source.equals(source);
-        }
-        public int hashCode() { return text.hashCode() * 31 + source.hashCode(); }
-        public String toString() { return text + "<-" + source; }
+    class Cand(text: String?, source: String?) {
+        @JvmField val text: String = text ?: ""
+        @JvmField val source: String = source ?: ""
+
+        override fun equals(other: Any?): Boolean =
+            other is Cand && other.text == text && other.source == source
+
+        override fun hashCode(): Int = text.hashCode() * 31 + source.hashCode()
+
+        override fun toString(): String = text + "<-" + source
     }
 }

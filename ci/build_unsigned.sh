@@ -28,21 +28,38 @@ aapt2 compile --dir res -o build/res/res.zip
 aapt2 link -I "$AL" --manifest AndroidManifest.xml -o build/base.apk -A assets --java build/gen \
   build/res/res.zip --min-sdk-version 21 --target-sdk-version 36 --version-code "$VC" --version-name "$VN"
 
+# S1 (Day 2): the Kotlin opt-in — DEFAULT stays Java-only until the ceiling lever
+# is accepted by the owner (NOTES.md + ci/capacity_ledger.tsv); ci/kotlingate.sh
+# measures the mixed cost.
+# S1: the mixed tree is the tree — kotlinc rides unconditionally (measured cost
+# +5,104B shipped, under the ceiling — ledger kotlin.s1.wave-k1)
+KSTDLIB=""
+if [ -n "$(find src -name '*.kt')" ]; then
+  command -v kotlinc >/dev/null || { echo "ERROR: src carries .kt but kotlinc absent (docs/R8.md §tools)" >&2; exit 1; }
+  [ -f tools/kotlin-stdlib.jar ] || { echo "ERROR: tools/kotlin-stdlib.jar absent (docs/R8.md §tools)" >&2; exit 1; }
+  kotlinc -nowarn -classpath "$AJ" -jvm-target 21 -d build/classes $(find src -name "*.kt") $(find src -name "*.java")
+  KSTDLIB=tools/kotlin-stdlib.jar
+fi
+KJCP="$AJ"
+[ -n "$KSTDLIB" ] && KJCP="$AJ:build/classes"
+
 if command -v javac >/dev/null 2>&1; then
-  javac -nowarn -Xlint:-options --release 8 -encoding UTF-8 -classpath "$AJ" -d build/classes $(find src build/gen -name '*.java')
+  javac -nowarn -Xlint:-options --release 8 -encoding UTF-8 -classpath "$KJCP" -d build/classes $(find src build/gen -name '*.java')
 else
   ECJ_JAR=$( [ -f tools/ecj.jar ] && echo tools/ecj.jar || true)
   [ -n "$ECJ_JAR" ] || { echo "ERROR: no javac and no tools/ecj.jar" >&2; exit 1; }
-  java -jar "$ECJ_JAR" -nowarn -source 8 -target 8 -encoding UTF-8 -classpath "$AJ" -d build/classes $(find src build/gen -name '*.java')
+  java -jar "$ECJ_JAR" -nowarn -source 8 -target 8 -encoding UTF-8 -classpath "$KJCP" -d build/classes $(find src build/gen -name '*.java')
 fi
 
+DEXIN="$(find build/classes -name '*.class')"
+[ -n "$KSTDLIB" ] && DEXIN="$DEXIN $KSTDLIB"
 D8JAR=""
 [ -f "$BT/r8.jar" ] && D8JAR="$BT/r8.jar"
 [ -z "$D8JAR" ] && [ -f "$SDK/r8.jar" ] && D8JAR="$SDK/r8.jar"
 if [ -n "$D8JAR" ]; then
-  java -cp "$D8JAR" com.android.tools.r8.D8 --release --min-api 21 --lib "$AJ" --output build/dex $(find build/classes -name '*.class')
+  java -cp "$D8JAR" com.android.tools.r8.D8 --release --min-api 21 --lib "$AJ" --output build/dex $DEXIN
 else
-  d8 --release --min-api 21 --lib "$AJ" --output build/dex $(find build/classes -name '*.class')
+  d8 --release --min-api 21 --lib "$AJ" --output build/dex $DEXIN
 fi
 
 cp build/base.apk build/unsigned.apk

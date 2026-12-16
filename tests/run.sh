@@ -33,6 +33,12 @@ if [ -n "$APKSIG_JAR" ]; then
   APKSIG_FILES=" $(find tests -name 'SignedApk*.java' | tr '\n' ' ')"
   APKSIG_SUITE="com.hark.neokey.SignedApkTest"
 fi
+# S1: the Kotlin sources ride the battery — their stdlib rides the runtime cp
+# (the jar is the one extracted from the pinned compiler zip — docs/R8.md)
+if [ -n "$(find src -name '*.kt')" ]; then
+  KSTDLIB_JAR=$(find_jar kotlin-stdlib.jar) || { echo "ERROR: kotlin-stdlib.jar not found — extract tools/kotlinc/kotlinc/lib/kotlin-stdlib.jar into ./tools (docs/R8.md §tools)" >&2; exit 1; }
+  JAR="$JAR:$KSTDLIB_JAR"
+fi
 
 # ---- measurement integrity (week 42 fix #2): the perf budgets in the vault
 # suites (the KDF wall-time budget, the stamp/unseal throughput) measure
@@ -43,14 +49,30 @@ fi
 # always measure what ships.
 unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS
 
-# ---- compile: javac when available, else Eclipse ECJ on plain JRE ----------
+# ---- compile: Kotlin first (S1 — the tree builds through BOTH paths, §5.1) ----
+# The .kt sources compile via kotlinc (the .java sources ride its input for
+# resolution only — kotlinc emits classes for .kt alone); their classes land in
+# build/test BEFORE javac so the remaining Java callers (ClipRepo/ClipIO/
+# Correction2/SyncState/DialectAdapt/DialectCorrGate…) see the Kotlin objects.
+# Post-conversion kotlinc is REQUIRED here: a tree that builds through only one
+# path is a violation of the coexistence law, not a convenience.
 rm -rf build/test && mkdir -p build/test
-SRC="src/com/hark/neokey/ClipItem.java src/com/hark/neokey/ClipRepo.java src/com/hark/neokey/ClipNorm.java src/com/hark/neokey/ClipText.java src/com/hark/neokey/ClipIO.java \
- src/com/hark/neokey/Dictionary.java src/com/hark/neokey/ArabicFixes.java src/com/hark/neokey/EmojiHints.java \
- src/com/hark/neokey/EmojiSearch.java src/com/hark/neokey/Writer.java src/com/hark/neokey/Decor.java src/com/hark/neokey/Integrity.java src/com/hark/neokey/CrashReport.java src/com/hark/neokey/Feedback.java src/com/hark/neokey/Correction2.java src/com/hark/neokey/Exceptions.java src/com/hark/neokey/SendPreview.java \
+KT_FILES=$(find src -name '*.kt' | sort)
+if [ -n "$KT_FILES" ]; then
+  command -v kotlinc >/dev/null 2>&1 || { echo "ERROR: src carries .kt files but kotlinc is absent — install kotlin-compiler 2.5.0 per docs/R8.md §tools (the tree builds through BOTH paths; blueprint §5.1)" >&2; exit 1; }
+  rm -rf build/stub && mkdir -p build/stub
+  javac -nowarn -encoding UTF-8 -d build/stub $(find tests/stubs -name '*.java')
+  kotlinc -nowarn -classpath "build/stub:$JAR" -d build/test $KT_FILES $(find src -name '*.java')
+  # the Kotlin classes reference kotlin.* — the stdlib rides build/test ITSELF so
+  # every gate that compiles or runs against build/test sees it unchanged
+  unzip -qo tools/kotlin-stdlib.jar -d build/test
+fi
+SRC="src/com/hark/neokey/ClipItem.java src/com/hark/neokey/ClipRepo.java src/com/hark/neokey/ClipIO.java \
+ src/com/hark/neokey/Dictionary.java src/com/hark/neokey/EmojiHints.java \
+ src/com/hark/neokey/EmojiSearch.java src/com/hark/neokey/Writer.java src/com/hark/neokey/Decor.java src/com/hark/neokey/Integrity.java src/com/hark/neokey/CrashReport.java src/com/hark/neokey/Feedback.java src/com/hark/neokey/Correction2.java src/com/hark/neokey/SendPreview.java \
  src/com/hark/neokey/NQF.java src/com/hark/neokey/NNet.java src/com/hark/neokey/Predictor.java \
- src/com/hark/neokey/Engine.java src/com/hark/neokey/Engines.java src/com/hark/neokey/RootEngine.java src/com/hark/neokey/TashkeelEngine.java src/com/hark/neokey/GrammarNudge.java src/com/hark/neokey/AdaptEngine.java src/com/hark/neokey/StripAccept.java src/com/hark/neokey/AirSeal.java src/com/hark/neokey/OTPShield.java src/com/hark/neokey/IntegrityCert.java src/com/hark/neokey/PanicWipe.java src/com/hark/neokey/ClarityMeter.java src/com/hark/neokey/GenThemes.java src/com/hark/neokey/AACBoard.java src/com/hark/neokey/NumSmart.java src/com/hark/neokey/DialectPack.java src/com/hark/neokey/ThemeChannel.java src/com/hark/neokey/SyncV2.java src/com/hark/neokey/StoreV2.java \
- src/com/hark/neokey/Dialect.java src/com/hark/neokey/SmartSwitch.java src/com/hark/neokey/Assistant.java src/com/hark/neokey/NetGate.java \
+ src/com/hark/neokey/RootEngine.java src/com/hark/neokey/TashkeelEngine.java src/com/hark/neokey/GrammarNudge.java src/com/hark/neokey/AdaptEngine.java src/com/hark/neokey/StripAccept.java src/com/hark/neokey/AirSeal.java src/com/hark/neokey/OTPShield.java src/com/hark/neokey/IntegrityCert.java src/com/hark/neokey/PanicWipe.java src/com/hark/neokey/ClarityMeter.java src/com/hark/neokey/GenThemes.java src/com/hark/neokey/AACBoard.java src/com/hark/neokey/DialectPack.java src/com/hark/neokey/ThemeChannel.java src/com/hark/neokey/SyncV2.java src/com/hark/neokey/StoreV2.java \
+ src/com/hark/neokey/Dialect.java src/com/hark/neokey/Assistant.java src/com/hark/neokey/NetGate.java \
  src/com/hark/neokey/KeyGuard.java \
  src/com/hark/neokey/DialectAdapt.java src/com/hark/neokey/Motion.java \
  src/com/hark/neokey/SyncVault.java src/com/hark/neokey/SyncServerSim.java \
@@ -62,10 +84,10 @@ SRC="src/com/hark/neokey/ClipItem.java src/com/hark/neokey/ClipRepo.java src/com
  src/com/hark/neokey/StoreUi.java src/com/hark/neokey/PaymentProvider.java src/com/hark/neokey/DictSign.java \
  $(find tests -name '*.java' -not -name 'SignedApk*')$APKSIG_FILES"
 if command -v javac >/dev/null 2>&1; then
-  javac -nowarn -encoding UTF-8 -cp "$JAR" -d build/test $SRC
+  javac -nowarn -encoding UTF-8 -cp "build/test:$JAR" -d build/test $SRC
 else
   ECJ_JAR=$(find_jar ecj.jar) || { echo "ERROR: no javac and no ecj.jar in ./tools" >&2; exit 1; }
-  java -jar "$ECJ_JAR" -nowarn -source 8 -target 8 -encoding UTF-8 -cp "$JAR" -d build/test $SRC
+  java -jar "$ECJ_JAR" -nowarn -source 8 -target 8 -encoding UTF-8 -cp "build/test:$JAR" -d build/test $SRC
 fi
 
 # ---- run: suite 1 (clipboard) + suite 2 (hot core) + suite 3 (dialect C1) + suite 4 (C2+D1 week 6) ----
@@ -118,6 +140,7 @@ java -cp build/test:$JAR com.hark.neokey.SyncServerContractTest
 java -cp build/test:$JAR com.hark.neokey.SpkiPinsTest
 java -cp build/test:$JAR com.hark.neokey.ProvisionTest
 java -cp build/test:$JAR com.hark.neokey.UploadBundleTest
+java -cp build/test:$JAR com.hark.neokey.ImeEngineStateTest   # S1 Day 9: the closed service state machine (pure JVM model)
 if [ -n "${APKSIG_SUITE:-}" ]; then
   java -cp build/test:$JAR $APKSIG_SUITE
 else

@@ -40,10 +40,26 @@ aapt2 compile --dir res -o build/res/res.zip
 aapt2 link -I $SDK/android-36/android.jar --manifest AndroidManifest.xml -o build/base.apk \
   -A assets --java build/gen build/res/res.zip --min-sdk-version 21 --target-sdk-version 36 \
   --version-code $VC --version-name $VN
-javac -nowarn -Xlint:-options --release 8 -encoding UTF-8 -classpath $AJAR \
+# S1: the tree is MIXED (the remaining Java callers reference the converted Kotlin
+# classes) — kotlinc rides the manual chain unconditionally; the measured shipped
+# cost +5,104B (602,320 → 607,424, under the 610,000 ceiling) is in the ledger
+# (kotlin.s1.wave-k1) and NOTES.md — no silent byte movement, no lever needed.
+KSTDLIB=""
+if [ -n "$(find src -name '*.kt')" ]; then
+  command -v kotlinc >/dev/null || { echo "ERROR: src carries .kt but kotlinc absent (docs/R8.md §tools)" >&2; exit 1; }
+  [ -f tools/kotlin-stdlib.jar ] || { echo "ERROR: tools/kotlin-stdlib.jar absent (docs/R8.md §tools)" >&2; exit 1; }
+  kotlinc -nowarn -classpath $AJAR -jvm-target 21 -d build/classes $(find src -name "*.kt") $(find src -name "*.java")
+  KSTDLIB=tools/kotlin-stdlib.jar
+  echo "KOTLIN_PATH=on (S1 mixed tree — shipped dex cost measured in ci/kotlingate.sh + ledger)"
+fi
+JCP="$AJAR"
+[ -n "$KSTDLIB" ] && JCP="$AJAR:build/classes"
+javac -nowarn -Xlint:-options --release 8 -encoding UTF-8 -classpath $JCP \
   -d build/classes $(find src build/gen -name '*.java')
+DEXIN="$(find build/classes -name '*.class')"
+[ -n "$KSTDLIB" ] && DEXIN="$DEXIN $KSTDLIB"
 java -cp $SDK/r8.jar com.android.tools.r8.D8 --release --min-api 21 --lib $AJAR \
-  --output build/dex $(find build/classes -name '*.class')
+  --output build/dex $DEXIN
 cp build/base.apk build/unsigned.apk
 (cd build/dex && zip -q -u ../unsigned.apk classes.dex)
 zipalign -f -p 4 build/unsigned.apk build/aligned.apk

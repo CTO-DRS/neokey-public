@@ -12,7 +12,7 @@
 #     1. a CLEAN LOCAL CLONE of HEAD (git clone — no build/, no tool jars:
 #        exactly what a fresh checkout carries; build/ and tools/*.jar are
 #        gitignored, so the clone cannot inherit them),
-#     2. the SEVEN pinned toolchain artifacts sha256-verified against the
+#     2. the NINE pinned toolchain artifacts sha256-verified against the
 #        pins manifest (المرجع = المنشور) and copied into the clone's tools/
 #        (what a provisioned runner has),
 #     3. the FULL INNER PIPELINE on the clone (NEOKEY_REBUILD_INNER=1 — the
@@ -55,6 +55,13 @@ if [ "${1:-}" = "provision" ]; then
   fetch ecj.jar         https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.46.100/ecj-3.46.100.jar https://maven.aliyun.com/repository/central/org/eclipse/jdt/ecj/3.46.100/ecj-3.46.100.jar || exit 1
   fetch aapt2-pkg.jar   https://dl.google.com/android/maven2/com/android/tools/build/aapt2/9.5.1-16666295/aapt2-9.5.1-16666295-linux.jar "" || exit 1
   [ -f tools/aapt2 ] || { echo "aapt2-pkg.jar fetched — extract and chmod +x as tools/aapt2 (docs/R8.md)"; }
+  # S1: the Kotlin pair — the pinned compiler zip, and the stdlib extracted from
+  # THAT SAME zip (one byte source for everyone; the pin is the zip's own sha)
+  fetch kotlin-compiler-2.5.0.zip https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip "" || exit 1
+  [ -d tools/kotlinc ] || unzip -o -q tools/kotlin-compiler-2.5.0.zip -d tools/kotlinc
+  if [ ! -f tools/kotlin-stdlib.jar ]; then
+    cp tools/kotlinc/kotlinc/lib/kotlin-stdlib.jar tools/kotlin-stdlib.jar && echo "provisioned kotlin-stdlib.jar (extracted from the pinned compiler zip)"
+  fi
   if [ ! -f tools/android.jar ]; then
     curl -fsSL --retry 3 --retry-all-errors -o /tmp/platform-36.zip https://dl.google.com/android/repository/platform-36_r02.zip \
       && unzip -o -q /tmp/platform-36.zip "android-36/android.jar" -d /tmp/p36x \
@@ -80,7 +87,7 @@ HEAD_CLONE=$(git -C "$RB/repo" rev-parse HEAD)
 [ -d "$RB/repo/build" ] && fail "clone.carries_build (a fresh checkout must not)"
 [ -f "$RB/repo/tools/r8.jar" ] && fail "clone.carries_jars (a fresh checkout must not)"
 
-# 2: verify the seven pins, then copy the verified tools into the clone
+# 2: verify the nine pins, then copy the verified tools into the clone
 while read -r name sha; do
   [ -n "$name" ] || continue
   [ -f "tools/$name" ] || fail "tool.$name missing (provision first: ci/rebuild.sh provision)"
@@ -88,6 +95,15 @@ while read -r name sha; do
   [ "$got" = "$sha" ] || fail "tool.$name sha $got != pin $sha"
   cp "tools/$name" "$RB/repo/tools/$name"
 done < "$PINS_FILE"
+
+# S1: the Kotlin toolchain rides the pinned compiler zip — the clone gets the
+# same byte-pinned zip unzipped, and the inner run gets kotlinc on its PATH
+# (run.sh's Kotlin step and the kotlingate/equivalence stages require it:
+# the tree builds through BOTH paths — blueprint §5.1)
+if [ -f tools/kotlin-compiler-2.5.0.zip ]; then
+  [ -d "$RB/repo/tools/kotlinc" ] || unzip -o -q "$RB/repo/tools/kotlin-compiler-2.5.0.zip" -d "$RB/repo/tools/kotlinc"
+  PATH="$RB/repo/tools/kotlinc/kotlinc/bin:$PATH"; export PATH
+fi
 
 # 3: the FULL INNER PIPELINE on the clean clone — its stage count is DERIVED
 # from the CLONE's own pipeline source (the tested thing): the outer rows

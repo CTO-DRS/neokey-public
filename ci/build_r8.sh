@@ -71,18 +71,37 @@ else
   SRCS="$(find src build/r8-gen -name '*.java')"
   echo "NOTE: no aapt2 R (no SDK) — compile-time stub R generated ($(grep -c 'public static final int nk_' build/r8-gen/com/hark/neokey/R.java) nk_ strings) for the shrink proof"
 fi
+# S1: the mixed tree is the tree — kotlinc rides unconditionally (measured cost
+# +5,104B shipped, under the ceiling — ledger kotlin.s1.wave-k1)
+KSTDLIB=""
+if [ -n "$(find src -name '*.kt')" ]; then
+  command -v kotlinc >/dev/null || { echo "ERROR: src carries .kt but kotlinc absent (docs/R8.md §tools)" >&2; exit 1; }
+  [ -f tools/kotlin-stdlib.jar ] || { echo "ERROR: tools/kotlin-stdlib.jar absent (docs/R8.md §tools)" >&2; exit 1; }
+  [ -f tools/kotlin-annotations.jar ] || { echo "ERROR: tools/kotlin-annotations.jar absent (copy kotlinc/lib/annotations-13.0.jar - docs/R8.md)" >&2; exit 1; }
+  kotlinc -nowarn -classpath "$AJAR" -jvm-target 21 -d build/r8-classes $(find src -name "*.kt") $(find src -name "*.java")
+  KSTDLIB=tools/kotlin-stdlib.jar
+fi
+RJCP="$AJAR"
+[ -n "$KSTDLIB" ] && RJCP="$AJAR:build/r8-classes"
 if command -v javac >/dev/null 2>&1; then
-  javac -nowarn -Xlint:-options --release 8 -encoding UTF-8 -classpath "$AJAR" -d build/r8-classes $SRCS
+  javac -nowarn -Xlint:-options --release 8 -encoding UTF-8 -classpath "$RJCP" -d build/r8-classes $SRCS
 else
   [ -f tools/ecj.jar ] || { echo "ERROR: no javac and no tools/ecj.jar" >&2; exit 1; }
-  java -jar tools/ecj.jar -nowarn -source 8 -target 8 -encoding UTF-8 -classpath "$AJAR" -d build/r8-classes $SRCS
+  java -jar tools/ecj.jar -nowarn -source 8 -target 8 -encoding UTF-8 -classpath "$RJCP" -d build/r8-classes $SRCS
 fi
 (cd build/r8-classes && zip -qr ../r8-prog.jar .)
 
 # ---- R8 FULL MODE: shrink + obfuscate + optimize + dex ------------------------
-java -cp "$R8JAR" com.android.tools.r8.R8 --release --min-api 21 --lib "$AJAR" \
+R8IN="build/r8-prog.jar"
+[ -n "$KSTDLIB" ] && R8IN="$R8IN $KSTDLIB"
+# S1: the Kotlin-emitted nullability annotations (org.jetbrains.annotations) must
+# RESOLVE for R8 — the compiler-shipped annotations jar rides the CLASSPATH only
+# (compile-time surface; it never ships in the dex)
+R8CP=""
+[ -n "$KSTDLIB" ] && R8CP="--classpath tools/kotlin-annotations.jar"
+java -cp "$R8JAR" com.android.tools.r8.R8 --release --min-api 21 --lib "$AJAR" $R8CP \
   --pg-conf proguard-rules.pro --pg-map-output build/release/mapping.txt \
-  --output build/r8-dex.zip build/r8-prog.jar
+  --output build/r8-dex.zip $R8IN
 rm -rf build/dex && mkdir -p build/dex
 unzip -o -q build/r8-dex.zip -d build/dex
 R8D=$(stat -c%s build/dex/classes.dex)

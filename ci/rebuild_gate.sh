@@ -9,12 +9,14 @@
 #
 #     1. THE ANCHOR IS THE FIRST BARRIER (المرجع = المنشور): the week's
 #        published identity (79 / 3.2) is pinned here and checked against
-#        the live manifest; the SEVEN toolchain sha256 pins are printed
-#        HERE (the single written source) and handed to the drill and to
+#        the live manifest; the NINE toolchain sha256 pins are printed
+#        HERE (the single written source — the seven Java-era tools + the S1
+#        Kotlin pair: the compiler zip and the stdlib extracted from it) and
+#        handed to the drill and to
 #        RebuildGate.java — any drift bites before anything runs.
 #     2. THE DRILL (ci/rebuild.sh) runs FRESH — no cached verdicts: a clean
 #        local clone of HEAD (no build/, no tool jars — all gitignored),
-#        the seven verified tools copied in, the FULL INNER PIPELINE
+#        the nine verified tools copied in, the FULL INNER PIPELINE
 #        (NEOKEY_REBUILD_INNER=1 omits this stage inside: 38 stages since
 #        W39 grew the pipeline to 39),
 #        required 38/38 PASS with ZERO SKIP.
@@ -31,7 +33,7 @@
 #        REBUILDGATE_OK line already in the outer pipeline log (a
 #        standalone re-run after a pipeline) must byte-equal fresh.
 #
-#   Verdict: `REBUILDGATE_OK checks=24 negatives=12/12 pins=7/7 stages=39/39
+#   Verdict: `REBUILDGATE_OK checks=24 negatives=12/12 pins=9/9 stages=39/39
 #   tests=T/F dex=D/512000 vc=$PUB_VC vn=$PUB_VN` / `REBUILDGATE_FAILED <reason>`
 #   (exit 1). The saved negative proof: ci/rebuild-negative-proof.log.
 set -uo pipefail
@@ -42,7 +44,7 @@ STATE=build/release/gates.env
 LOGF=build/pipeline.log
 
 # ---- 0: THE ANCHOR — المرجع = المنشور ----------------------------------------
-# the week's published identity + the seven toolchain pins (single written
+# the week's published identity + the nine toolchain pins (single written
 # source: this file; the drill and RebuildGate.java receive them from here)
 PUB_VC=3
 PUB_VN=0.3.0
@@ -52,7 +54,9 @@ apksig.jar 7ae2e5980c77d853e3513074ee7c822bbdcdcde1668889d17faa7fe8bc8aa821
 sqlite-jdbc.jar f8dce420a6016278497f4f0560f65602b9db858de141b541cf91a4644ebe4639
 slf4j-api.jar 7e1446499b359675d8aabe6af2de86b85e72ae8a2a932c0b40d0e5ba57097439
 ecj.jar 74c93172475fee0cd4e6eefb44233516dd40525642da35d009146d97ea598229
-aapt2 d0c30c343c61bfdc837abd02e195741dba7407bcb61ca34e037bcc1dc26ea06c"
+aapt2 d0c30c343c61bfdc837abd02e195741dba7407bcb61ca34e037bcc1dc26ea06c
+kotlin-compiler-2.5.0.zip eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+kotlin-stdlib.jar 6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7"
 
 VC=$(grep -o 'versionCode="[0-9]*"' AndroidManifest.xml | grep -o '[0-9]*')
 VN=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
@@ -61,7 +65,7 @@ VN=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
 
 mkdir -p build
 echo "$PINS" | grep -E '^[a-z0-9.-]+ [0-9a-f]{64}$' > build/rebuild-pins.txt
-[ "$(wc -l < build/rebuild-pins.txt)" = "7" ] || fail "pins.manifest_shape (the anchor must print exactly seven pins)"
+[ "$(wc -l < build/rebuild-pins.txt)" = "9" ] || fail "pins.manifest_shape (the anchor must print exactly nine pins)"
 
 # ---- 1: THE DRILL — fresh, no cached verdicts ---------------------------------
 DOUT=$(ci/rebuild.sh 2>&1); DRC=$?

@@ -57,10 +57,12 @@ public class RebuildGate {
      *  الحفرية — تُسقط من الطرفين قبل مقارنة الشكل. */
     static String AFTER_STAGES = "";
 
-    /** أسماء الأدوات السبعة المرساة — الطلب ثابت والاحصاء ثابت. */
+    /** أسماء الأدوات التسع المرساة — الطلب ثابت والإحصاء ثابت (S1 أضاف ثنائية
+     *  Kotlin: المترجم المضغوط + stdlib المستخرجة من الحزمة نفسها — مصدر بايتي واحد). */
     static final String[] TOOL_NAMES = {
         "r8.jar", "android.jar", "apksig.jar", "sqlite-jdbc.jar",
-        "slf4j-api.jar", "ecj.jar", "aapt2"
+        "slf4j-api.jar", "ecj.jar", "aapt2",
+        "kotlin-compiler-2.5.0.zip", "kotlin-stdlib.jar"
     };
 
     static int checks, reg, negPass, negTotal;
@@ -306,7 +308,7 @@ public class RebuildGate {
         // ---- 1: المراسيات — المرجع = المنشور --------------------------------
         Map<String, String> pins = readPins(pinsFile);
         ck("pins.inventory", invoke(() -> { validatePinInventory(pins); return null; }) == null,
-                "seven pinned tools, no extras, no duplicates");
+                "nine pinned tools, no extras, no duplicates");
         String fmtTag = (String) invoke(() -> { for (String s : pins.values()) if (!s.matches("[0-9a-f]{64}")) refuse("pins.format"); return null; });
         ck("pins.format", fmtTag == null, "every pin is 64-hex lowercase");
         String misTag = (String) invoke(() -> { verifyPinsAgainstTools(pins, toolsDir); return null; });

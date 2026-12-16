@@ -1,0 +1,27 @@
+# The ONE version ledger for the Gradle path (S1 Day 1 — blueprint §2.7).
+# Every version here is PROVEN, not assumed:
+#   agp 9.5.1        — installed by download in W133 (the live build) and
+#                      re-verified on Google Maven 2026-12-16 (pom fetch 200)
+#   kotlin 2.5.0     — the latest stable on Maven Central, metadata-verified
+#                      2026-12-16 (kotlin-gradle-plugin 2.5.0 fetch 200);
+#                      AGP 9 carries BUILT-IN Kotlin support (proven live:
+#                      applying org.jetbrains.kotlin.android against AGP 9.5.1
+#                      refuses — «no longer required since AGP 9.0») so no KGP
+#                      plugin entry; this version pins the stdlib that rides
+#                      the classpath and the standalone kotlinc of the manual
+#                      path (docs/R8.md)
+#   gradle 9.6.0     — the wrapper pin (gradle/wrapper/gradle-wrapper.properties)
+#   kotlinJvmTarget 21 — D8 9.5.33 accepts v65 classfiles (proven live:
+#                      ci/kotlingate.sh dexes the mixed tree with --min-api 21);
+#                      the javac side stays --release 8 (build.sh unchanged)
+[versions]
+agp = "9.5.1"
+kotlin = "2.5.0"
+kotlinJvmTarget = "21"
+
+[libraries]
+kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
+agp-gradle = { module = "com.android.tools.build:gradle", version.ref = "agp" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

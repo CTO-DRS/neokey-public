@@ -62,6 +62,12 @@ stage_tests() {
   tests/run.sh
 }
 
+# ---- 2b: golden-equivalence gate (S1 Day 4 — blueprint §5.3, the heart) -------
+# The live tree (Java + Kotlin mix) must reproduce the outputs captured from the
+# pre-conversion Java tree (tests/golden/K1.json) byte-exact — any drift = the
+# gate bites = no merge (risk R3 of the blueprint).
+stage_equivalence() { ci/equivalence_gate.sh; }
+
 # ---- 3: performance gate (gate) ----------------------------------------------
 stage_perf() {
   JARCP="build/test"
@@ -256,6 +262,12 @@ stage_r8() {
 
 # ---- 5: release manifest + rollout plan ---------------------------------------
 stage_release() { ci/release.sh; }
+
+# ---- 4c: KOTLINGATE (S1 Day 2 — blueprint §17.1 Day 2 + §13.3) ------------------
+# The mixed-tree dex proof: kotlinc + D8 accept the Kotlin wave (jvmTarget pinned
+# by the live D8 experiment); the byte floor is measured against the S0 Java-only
+# baseline — the Day-5 ceiling-lever evidence.
+stage_kotlingate() { ci/kotlingate.sh; }
 
 keyof() { # stable ASCII key per gate name
   case "$1" in
@@ -512,6 +524,7 @@ note "NeoKey CI pipeline — $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 run_stage "probe"    stage_probe
 run_stage "audit"    stage_audit
 run_stage "tests"    stage_tests
+run_stage "equivalence" stage_equivalence   # S1 Day 4 (week 49): the K1 tree vs the pre-conversion gold — byte-exact
 run_stage "perf"     stage_perf
 run_stage "playstore" stage_playstore
 run_stage "correction" stage_correction
@@ -552,6 +565,11 @@ if [ -f tools/r8.jar ] && [ -f tools/android.jar ]; then
   run_stage "trim" stage_trim   # phase 4 W1 (week 22): rides r8's dex artifact
 else
   skip_stage "trim" "no r8 tools — the trim gate measures the r8 dex artifact"
+fi
+if command -v kotlinc >/dev/null 2>&1 && [ -f tools/kotlin-stdlib.jar ] && [ -f tools/r8.jar ] && [ -f tools/android.jar ]; then
+  run_stage "kotlingate" stage_kotlingate   # S1 Day 2 (week 49): the mixed-tree dex proof + the measured byte floor
+else
+  skip_stage "kotlingate" "needs kotlinc + tools/kotlin-stdlib.jar + tools/r8.jar + tools/android.jar (docs/R8.md §tools) — runs where the Kotlin toolchain is provisioned"
 fi
 if [ -f tools/apksig.jar ] && [ -f tools/aapt2 ] && [ -f tools/android.jar ]; then
   run_stage "signedapk" stage_signedapk   # phase 6 W2 (week 31): the signed artifact
