@@ -15,7 +15,7 @@ echo "== trim negative proof — $(date -u +"%Y-%m-%dT%H:%M:%SZ") =="
 
 # snapshot every file the attacks touch
 mkdir -p build/trim-proof-backup
-for f in res/values/strings.xml src/com/hark/neokey/DictActivity.java src/com/hark/neokey/Writer.java; do
+for f in res/values/strings.xml src/com/hark/neokey/DictActivity.java src/com/hark/neokey/Writer.kt; do
   mkdir -p "build/trim-proof-backup/$(dirname "$f")"; cp "$f" "build/trim-proof-backup/$f"
 done
 
@@ -31,7 +31,7 @@ run_attack() { # $1 name, $2 attacker (bash), $3 expected verdict substring
   case "$verdict" in *"$expect"*) echo "tag: OK";; *) echo "tag: WRONG (expected '$expect')"; FAILED=1;; esac
   [ $rc -ne 0 ] || { echo "ATTACK DID NOT BITE"; FAILED=1; }
   # restore everything from the snapshot, then the gate MUST be green
-  for f in res/values/strings.xml src/com/hark/neokey/DictActivity.java src/com/hark/neokey/Writer.java; do
+  for f in res/values/strings.xml src/com/hark/neokey/DictActivity.java src/com/hark/neokey/Writer.kt; do
     cp "build/trim-proof-backup/$f" "$f"
   done
   $GATE > /tmp/trim_ok.txt 2>&1; local rc2=$?
@@ -66,9 +66,9 @@ PYEOF' \
 # 3) purity broken: android import WITHOUT a stub class in a run.sh pure file
 run_attack "purity broken (android.webkit.WebView in pure Writer)" \
 'python3 - <<PYEOF
-s = open("src/com/hark/neokey/Writer.java", encoding="utf-8").read()
-s = s.replace("package com.hark.neokey;", "package com.hark.neokey;\n\nimport android.webkit.WebView; // trim-negative: purity attack", 1)
-open("src/com/hark/neokey/Writer.java", "w", encoding="utf-8").write(s)
+s = open("src/com/hark/neokey/Writer.kt", encoding="utf-8").read()
+s = s.replace("package com.hark.neokey\n", "package com.hark.neokey\n\nimport android.webkit.WebView; // trim-negative: purity attack\n", 1)   # Kotlin: no semicolon after package - the anchor is the line end
+open("src/com/hark/neokey/Writer.kt", "w", encoding="utf-8").write(s)
 PYEOF' \
 "purity broken (android import without a stub class"
 

@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 
 LOG=ci/w65-negative-proof.log
 GATE=ci/otp_gate.sh
-TARGET=src/com/hark/neokey/OTPShield.java
+TARGET=src/com/hark/neokey/OTPShield.kt
 
 save() {
   git diff --quiet -- "$TARGET" || { echo "REFUSING dirty attack target: $TARGET"; return 2; }
@@ -72,7 +72,7 @@ try() {
 }
 
 [ "$ATK" = "all" ] || [ "$ATK" = "otp.detect" ] && \
-  try otp.detect 's/public static String findOtp(String text) {/public static String findOtp(String text) { if (true) return null;/' 'reference: الدقة 100%'
+  try otp.detect 's/fun findOtp(text: String?): String? {/fun findOtp(text: String?): String? { if (true) return null;/' 'reference: الدقة 100%'
 [ "$ATK" = "all" ] || [ "$ATK" = "otp.expiry" ] && \
   try otp.expiry 's/return capturedAt + clampTimeout(timeoutSec) \* 1000L;/return capturedAt + 1L;/' 'expiry: الحساب الحتمي بالبايت'
 [ "$ATK" = "all" ] || [ "$ATK" = "otp.incog" ] && \

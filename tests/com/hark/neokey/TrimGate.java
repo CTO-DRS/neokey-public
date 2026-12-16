@@ -241,10 +241,14 @@ public final class TrimGate {
         ok(regrown.isEmpty(), "long Arabic literals back in shell classes: " + regrown);
 
         // ---- 4. purity intact ----------------------------------------------------
-        // The pure set = tests/run.sh's SRC (compiled with NO android.jar). Its
-        // android.* imports resolve ONLY against the shadow stubs
-        // (tests/stubs/android/**) that the same SRC find() pulls in — so the
-        // invariant is: every android import in a SRC file must have a stub class.
+        // The pure set = tests/run.sh's SRC (compiled with NO android.jar) PLUS the
+        // Kotlin pure set run.sh compiles the very same way (KT_FILES = find src
+        // -name '*.kt', classpath build/stub only — no android.jar). K1-completion
+        // (W134/G3): a file converted to Kotlin must not leave this census, or the
+        // purity attack on it goes blind. The android.* imports of the whole set
+        // resolve ONLY against the shadow stubs (tests/stubs/android/**) that the
+        // same SRC find() pulls in — so the invariant is: every android import in
+        // a pure-set file must have a stub class.
         String runsh = read("tests/run.sh");
         Matcher sm = Pattern.compile("(?ms)^SRC=\"(.*?)\"").matcher(runsh);
         ok(sm.find(), "cannot find SRC list in tests/run.sh");
@@ -252,6 +256,12 @@ public final class TrimGate {
         for (String tok : sm.group(1).split("[\\\\ \\n]+")) {
             tok = tok.trim();
             if (tok.startsWith("src/com/hark/neokey/")) pureFiles.add(tok);
+        }
+        List<File> ktAll = new ArrayList<>();
+        collect(new File("src"), ktAll);
+        for (File f : ktAll) {
+            String p = f.getPath().replace('\\', '/');
+            if (p.endsWith(".kt")) pureFiles.add(p);
         }
         Set<String> stubs = new TreeSet<>();
         List<File> all = new ArrayList<>();
@@ -265,7 +275,9 @@ public final class TrimGate {
         }
         List<String> impure = new ArrayList<>();
         for (String f : pureFiles) {
-            Matcher im = Pattern.compile("^import (android[\\w.]*);", Pattern.MULTILINE).matcher(read(f));
+            // Java ends an import with ';'; Kotlin may omit it or alias it (`as V`)
+            // — the name must end at ';', whitespace or the line end either way.
+            Matcher im = Pattern.compile("^import (android[\\w.]*)(;|\\s|$)", Pattern.MULTILINE).matcher(read(f));
             while (im.find()) {
                 if (!stubs.contains(im.group(1))) impure.add(f + " -> " + im.group(1));
             }
