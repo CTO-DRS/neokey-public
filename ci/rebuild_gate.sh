@@ -107,7 +107,7 @@ field() { echo "$1" | sed -E "s/.* $2=([^ ]+).*/\1/"; }
 CHK=$(field "$GATE_LINE" checks);     NEG=$(echo "$GATE_LINE" | grep -oE 'negatives=[0-9]+/[0-9]+' | cut -d= -f2)
 TPF=$(field "$GATE_LINE" tests);      DEX=$(field "$GATE_LINE" dex | cut -d/ -f1)
 STAGES=$(field "$GATE_LINE" stages)
-PINS=$(field "$DRILL_LINE" pins)
+PINS=$(field "$GATE_LINE" pins)   # the N/N pair the audit cross-checks against this env value
 mkdir -p build/release; [ -f "$STATE" ] || : > "$STATE"
 sed -i '/^REBUILD_/d' "$STATE"
 {
