@@ -1,6 +1,6 @@
 {
-  "spec": "NK-GOLDEN-K1 v1",
-  "origin": "captured from the pre-conversion Java tree (S1 Day 3, blueprint 5.3) — the gold is the old code, never the imagination",
+  "spec": "NK-GOLDEN-K1 v2",
+  "origin": "captured from the pre-conversion Java tree (S1 Day 3, blueprint 5.3) — the gold is the old code, never the imagination; v2 extends the capture to the K1-completion batch (StripAccept, EmojiHints) captured from their pre-conversion Java — the K1 entries ride along byte-identical because the live tree reproduces them (the gate's own law)",
   "contract": "ci/equivalence_gate.sh — the live tree must reproduce every output byte-exact",
   "excluded": {
     "TextTools.todayArabic": "live clock + android.icu — JVM-nondeterministic; parity carried by compile + call-shape",
@@ -3085,6 +3085,36 @@ y",
       "case-45": "١٢٫٥",
       "case-46": "a١",
       "case-47": "٣٫١٤"
+    },
+    "StripAccept": {
+      "case-0": "fresh: total=0 unknown=0",
+      "case-1": "counts: personal=1 root=1 clip=2 strip=0",
+      "case-2": "total=4",
+      "case-3": "honest: strip=4 mystery=0 total=8",
+      "case-4": "personal	1|root	1|clip	2|strip	4|",
+      "case-5": "wipe: len=0 total=0",
+      "case-6": "parse: personal=3 clip=5 mystery=0 total=8",
+      "case-7": "parse-empty: len=0 null-total=0",
+      "case-8": "feed-nullpaths: total=8"
+    },
+    "EmojiHints": {
+      "case-0": "❤️",
+      "case-1": "❤️",
+      "case-2": "🙏",
+      "case-3": "🙏",
+      "case-4": "🎉",
+      "case-5": "☕",
+      "case-6": "😂",
+      "case-7": "😂",
+      "case-8": "∅",
+      "case-9": "✅",
+      "case-10": "😎",
+      "case-11": "🕋",
+      "case-12": "∅",
+      "case-13": "∅",
+      "case-14": "∅",
+      "case-15": "∅",
+      "case-16": "∅"
     }
   }
 }

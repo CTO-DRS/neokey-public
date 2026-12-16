@@ -153,8 +153,8 @@ public final class MakeGolden {
     private static void captureK1(String outPath) throws Exception {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
-        sb.append("  \"spec\": \"NK-GOLDEN-K1 v1\",\n");
-        sb.append("  \"origin\": \"captured from the pre-conversion Java tree (S1 Day 3, blueprint 5.3) — the gold is the old code, never the imagination\",\n");
+        sb.append("  \"spec\": \"NK-GOLDEN-K1 v2\",\n");
+        sb.append("  \"origin\": \"captured from the pre-conversion Java tree (S1 Day 3, blueprint 5.3) — the gold is the old code, never the imagination; v2 extends the capture to the K1-completion batch (StripAccept, EmojiHints) captured from their pre-conversion Java — the K1 entries ride along byte-identical because the live tree reproduces them (the gate's own law)\",\n");
         sb.append("  \"contract\": \"ci/equivalence_gate.sh — the live tree must reproduce every output byte-exact\",\n");
         sb.append("  \"excluded\": {\n");
         sb.append("    \"TextTools.todayArabic\": \"live clock + android.icu — JVM-nondeterministic; parity carried by compile + call-shape\",\n");
@@ -454,6 +454,43 @@ public final class MakeGolden {
             for (String s : new String[]{"احسب 12+3=", "احسب 45*2", "12+3= نص", "text 2+2", "=12+1", "أهلا", "12+ "})
                 vals.add(v(TextTools.trailingExpr(s)));
             for (String s : new String[]{"12.5", "a1", "3.14"}) vals.add(v(TextTools.toArabicDigits(s)));
+            for (int i = 0; i < vals.size(); i++)
+                sb.append("      \"case-").append(i).append("\": \"").append(esc(vals.get(i))).append("\"").append(i < vals.size() - 1 ? "," : "").append("\n");
+        }
+        sb.append("    },\n");
+
+        // ---- StripAccept: the honest unknown-bucket law (W61, K1-completion) ----
+        sb.append("    \"StripAccept\": {\n");
+        {
+            List<String> vals = new ArrayList<>();
+            StripAccept a = new StripAccept();
+            vals.add(v("fresh: total=" + a.total() + " unknown=" + a.count("mystery")));
+            a.accept("personal"); a.accept("root"); a.accept("clip"); a.accept("clip");
+            vals.add(v("counts: personal=" + a.count("personal") + " root=" + a.count("root") + " clip=" + a.count("clip") + " strip=" + a.count("strip")));
+            vals.add(v("total=" + a.total()));
+            a.accept(null); a.accept(""); a.accept("mystery"); a.accept("strip");
+            vals.add(v("honest: strip=" + a.count("strip") + " mystery=" + a.count("mystery") + " total=" + a.total()));
+            vals.add(v(a.serialize().replace("\n", "|")));
+            a.wipe();
+            vals.add(v("wipe: len=" + a.serialize().length() + " total=" + a.total()));
+            StripAccept p = StripAccept.parse("personal\t3\n# comment\nmystery\t9\nroot\t-1\nclip\t  5 \nb\nmalformed");
+            vals.add(v("parse: personal=" + p.count("personal") + " clip=" + p.count("clip") + " mystery=" + p.count("mystery") + " total=" + p.total()));
+            vals.add(v("parse-empty: len=" + StripAccept.parse("").serialize().length() + " null-total=" + StripAccept.parse(null).total()));
+            AdaptEngine eng = new AdaptEngine();
+            p.feed(null, "x", 1); p.feed(eng, null, 1); p.feed(eng, "", 1);
+            vals.add(v("feed-nullpaths: total=" + p.total()));
+            for (int i = 0; i < vals.size(); i++)
+                sb.append("      \"case-").append(i).append("\": \"").append(esc(vals.get(i))).append("\"").append(i < vals.size() - 1 ? "," : "").append("\n");
+        }
+        sb.append("    },\n");
+
+        // ---- EmojiHints: the normalized-word emoji map (K1-completion) ----------
+        sb.append("    \"EmojiHints\": {\n");
+        {
+            List<String> vals = new ArrayList<>();
+            String[] qs = {"حب", "احبك", "شكراً", "مشكور", "مبارك", "coffee", "LOL", "Hahaha", "صباح الخير", "خلاص", "كشخة", "عمرة", "اخر الدنيا", "", "   ", "zzz"};
+            for (String q : qs) vals.add(v(EmojiHints.forWord(q)));
+            vals.add(v(EmojiHints.forWord(null)));
             for (int i = 0; i < vals.size(); i++)
                 sb.append("      \"case-").append(i).append("\": \"").append(esc(vals.get(i))).append("\"").append(i < vals.size() - 1 ? "," : "").append("\n");
         }
