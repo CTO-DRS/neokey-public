@@ -47,7 +47,9 @@ one() {
   case "$1" in
     ledger.dex)
       save ci/capacity_ledger.tsv
-      sed -i 's/^dex\tpost_trim\t504192/dex\tpost_trim\t504000/' ci/capacity_ledger.tsv
+      # the value moves with the waves (the W-era 504192 -> 609716 today) — the
+      # KEY anchors the attack: any post_trim below the fresh measurement bites
+      sed -i '/^dex\tpost_trim\t/s/\t[0-9]\{4,7\}\t/\t608000\t/' ci/capacity_ledger.tsv
       bite "ledger.dex" "dex.claim.current" || { restore ci/capacity_ledger.tsv; return 1; }
       restore ci/capacity_ledger.tsv ;;
     assets.theme)
@@ -71,6 +73,7 @@ one() {
 }
 
 if [ "$ATK" = "all" ]; then
+  : > "$LOG"   # the verdict counts BITES over the whole log — a fresh run starts a fresh log (the w71 pattern); a second-ever run used to print 6/3 and fail
   rc=0
   for a in ledger.dex assets.theme ceiling.decision heal; do
     one "$a" >> "$LOG" 2>&1 || rc=1

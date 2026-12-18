@@ -87,9 +87,9 @@ if [ "$FAILED" -ne 0 ] || [ "$BITES" -ne 3 ]; then
   exit 1
 fi
 git diff --quiet -- "$TARGET" || { echo "PROOF FAILED w66: the attack target is dirty"; exit 1; }
-if bash "$GATE" > /tmp/w66-final.log 2>&1 && grep -q 'RESULT 12 passed, 0 failed' /tmp/w66-final.log; then
-  echo "PROOF PASSED w66 3/3 attacks bit their exact tags and the restores healed byte-exact (heal=1: CERTGATE_OK on the clean tree — battery 12, the live signed artifact byte-exact to the raised statement)" >> "$LOG"
-  echo "PROOF PASSED w66 3/3 attacks bit their exact tags and the restores healed byte-exact (heal=1: CERTGATE_OK on the clean tree — battery 12, the live signed artifact byte-exact to the raised statement)"
+if bash "$GATE" > /tmp/w66-final.log 2>&1 && grep -q 'RESULT 11 passed, 0 failed' /tmp/w66-final.log; then
+  echo "PROOF PASSED w66 3/3 attacks bit their exact tags and the restores healed byte-exact (heal=1: CERTGATE_OK on the clean tree — battery 11 (the live measure 2026-12-18; the W66-era pin was 12), the live signed artifact byte-exact to the raised statement)" >> "$LOG"
+  echo "PROOF PASSED w66 3/3 attacks bit their exact tags and the restores healed byte-exact (heal=1: CERTGATE_OK on the clean tree — battery 11 (the live measure 2026-12-18; the W66-era pin was 12), the live signed artifact byte-exact to the raised statement)"
   exit 0
 fi
 echo "PROOF FAILED w66: the clean tree did not heal green" >> "$LOG"

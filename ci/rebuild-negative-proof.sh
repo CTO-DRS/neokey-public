@@ -68,7 +68,11 @@ case "$STEP" in
     cp ci/rebuild_gate.sh "$BACKUP/rebuild_gate.sh"
     cp tests/com/hark/neokey/RebuildGate.java "$BACKUP/RebuildGate.java"
     echo "--- baseline (untampered)"
-    echo "baseline: $(gate_green)" || { echo "BASELINE NOT GREEN — proof invalid"; exit 1; }
+    # W134/G3: the old form `echo "baseline: $(gate_green)" || …` evaluated
+    # ECHO's status — a red baseline sailed through as OK (measured today:
+    # "rc=1 MISSING" printed, then OK written and attack1 ran on sand). The
+    # gate's own status must gate the step.
+    gate_green || { echo "BASELINE NOT GREEN — proof invalid"; exit 1; }
     echo OK > "$STATE"
     echo "--- baseline state: OK"
     ;;
