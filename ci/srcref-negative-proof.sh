@@ -28,6 +28,7 @@ T=tests/com/hark/neokey/CapacityLedger.java
 W=src/com/hark/neokey/Writer.kt
 BK=build/srcref-proof-backup
 FAILED=0
+RUN=0
 
 echo "== srcref negative proof — $(date -u +"%Y-%m-%dT%H:%M:%SZ") =="
 
@@ -61,6 +62,7 @@ expect_heal() { # $1 gate command, $2 the green verdict substring
 }
 
 one() {
+  RUN=$((RUN + 1))
   case "$1" in
     srcref.stale.script)
       local dead="src/com/hark/neokey/OTPShield.ja""va"
@@ -88,9 +90,11 @@ one() {
 import sys
 p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
-anchor = "package com.hark.neokey\n"
+# a member INSIDE the object: a top-level declaration before the imports is a
+# syntax error (measured: the gate then stops at fresh_build, before the auditor)
+anchor = "object Writer {\n"
 assert anchor in s, "anchor not found"
-s = s.replace(anchor, anchor + '\nprivate val SRCPROOF_REGROWN = arrayOf(arrayOf("سطر أول", "سطر ثانٍ"))\n', 1)
+s = s.replace(anchor, anchor + '    private val SRCPROOF_REGROWN = arrayOf(arrayOf("سطر أول", "سطر ثانٍ"))\n', 1)
 open(p, "w", encoding="utf-8").write(s)
 PYEOF
       expect_fail writer.regrow.kotlin "CAPACITYLEDGER_FAILED source.writer.interpreter" capgate
@@ -114,7 +118,7 @@ fi
 rm -rf "$BK"
 echo ""
 if [ $FAILED -eq 0 ]; then
-  echo "== PROOF PASSED srcref 3/3 — every attack bit its exact tag, every file healed byte-exact and both gates are green on the clean tree =="
+  echo "== PROOF PASSED srcref $RUN/$RUN — every attack bit its exact tag, every file healed byte-exact and both gates are green on the clean tree =="
 else
   echo "== PROOF FAILED srcref — see above =="
   exit 1
