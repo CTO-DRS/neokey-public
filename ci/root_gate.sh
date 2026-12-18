@@ -41,9 +41,15 @@ JARS="$SJ:$LJ"
 SRC="tests/stubs/android/content/Context.java tests/stubs/android/content/res/AssetManager.java \
  tests/stubs/android/os/Build.java tests/stubs/org/json/JSONArray.java \
  src/com/hark/neokey/Engine.kt src/com/hark/neokey/Engines.kt src/com/hark/neokey/RootEngine.java \
- src/com/hark/neokey/Correction2.java src/com/hark/neokey/Dictionary.java src/com/hark/neokey/DictSign.java \
+ src/com/hark/neokey/Correction2.java src/com/hark/neokey/Dialect.java src/com/hark/neokey/Dictionary.java src/com/hark/neokey/DictSign.java \
  src/com/hark/neokey/CommunityDict.java \
  tests/com/hark/neokey/FakeContext.java tests/com/hark/neokey/RootEngineTest.java"
+# W134/G3: Correction2 has called Dialect (markers/normAr/tokenize) since W89
+# (e6035fb) but Dialect was never on this compile list — the gate compiled
+# Correction2 against two jars alone and has been red since that day (it is a
+# standalone surface: the stage list never visits it). Dialect rides the list
+# fresh from source (the battery compiles it pure-JVM; it has no intra-package
+# dependency), never through a stale build/test class.
 # S1 (W134/G2): the K1 wave made the tree mixed — the SRC list may name converted
 # files by their old .java path; the prelude splits the Kotlin part out, compiles
 # it FIRST with kotlinc (which parses the .java siblings for resolution), and
