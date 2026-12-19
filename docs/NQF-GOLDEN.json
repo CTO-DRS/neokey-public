@@ -35,7 +35,7 @@
     "testset_switch.txt": {"bytes": 7103, "sha256": "c2a5fe6ab1dadef1c831c0a9d50984a7add7393c773f8356552c6cf344fd14e7", "lines": 59, "unique": 59 },
     "testset_tashkeel.txt": {"bytes": 1712, "sha256": "967c920cb0cde915aed21a42eaa552222e4c7a30ff4653c19f1993af5c6243d4" },
     "theme_phrases.txt": {"bytes": 2383, "sha256": "4442f620c36aba954306404eae65a200c60bf5e41c0ab89b70e36ce2825ff255" },
-    "ui_en.txt": {"bytes": 49656, "sha256": "51b5b30eeff72bfeb1d96e3d5334394c740ebc1c1fbc834c7c75b84c3da37697", "lines": 913, "unique": 912 },
+    "ui_en.txt": {"bytes": 52822, "sha256": "d9d7bec16b0581d1f308050597075c7947c22095889e6ca641aaee6631a1eb86", "lines": 958, "unique": 957 },
     "writer_templates.txt": {"bytes": 7081, "sha256": "b5b00c6e1dcb9753d42c604126ef8645d3207e750b8436848af58c24eb21f04b" }
   },
   "model": {

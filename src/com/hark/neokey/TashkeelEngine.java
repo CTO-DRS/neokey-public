@@ -253,6 +253,96 @@ public final class TashkeelEngine implements Engine {
         return out;
     }
 
+    static final int MAX_SELECTION = 400;
+
+    /** Add vowels only to complete, unmarked words with a single exact-spelling reading.
+     * The editor owns the preview, consent and policy; this routine only proposes text. */
+    static String previewSelection(CharSequence text, int start, int end, TashkeelEngine engine, int degree) {
+        if (engine == null || degree != MODE_FULL) return null;
+        return transformSelection(text, start, end, engine::singleExactReading);
+    }
+
+    /** Proposed separate command. Strip only the eight classical marks from complete Arabic
+     * words. Hamza/madda, dagger alif, Qur'anic signs and unrelated script marks are retained. */
+    static String previewMarkRemoval(CharSequence text, int start, int end) {
+        return transformSelection(text, start, end, TashkeelEngine::unmarkWord);
+    }
+
+    private interface WordEdit { String edit(String word); }
+
+    private static String transformSelection(CharSequence text, int start, int end, WordEdit edit) {
+        if (text == null || start < 0 || start >= end || end > text.length() || end - start > MAX_SELECTION) return null;
+        if ((start > 0 && Character.isLowSurrogate(text.charAt(start)))
+                || (end < text.length() && Character.isLowSurrogate(text.charAt(end)))) return null;
+        String raw = text.subSequence(start, end).toString();
+        StringBuilder out = new StringBuilder(raw.length());
+        boolean applied = false;
+        for (int i = 0; i < raw.length();) {
+            int cp = raw.codePointAt(i);
+            int next = i + Character.charCount(cp);
+            if (!selectionToken(cp)) { out.append(raw, i, next); i = next; continue; }
+            int j = next;
+            while (j < raw.length() && selectionToken(raw.codePointAt(j))) j += Character.charCount(raw.codePointAt(j));
+            String word = raw.substring(i, j);
+            boolean split = (i == 0 && start > 0 && selectionToken(Character.codePointBefore(text, start)))
+                    || (j == raw.length() && end < text.length() && selectionToken(Character.codePointAt(text, end)));
+            String form = split ? null : edit.edit(word);
+            if (form == null) out.append(word);
+            else { out.append(form); applied = true; }
+            i = j;
+        }
+        return applied ? out.toString() : null;
+    }
+
+    private static String unmarkWord(String word) {
+        StringBuilder plain = new StringBuilder(word.length());
+        boolean base = false, removed = false;
+        for (int i = 0; i < word.length(); i++) {
+            char ch = word.charAt(i);
+            if (arabicLetter(ch)) { base = true; plain.append(ch); continue; }
+            if (!base || Character.UnicodeBlock.of(ch) != Character.UnicodeBlock.ARABIC
+                    || Character.getType(ch) != Character.NON_SPACING_MARK) return null;
+            if (ch >= '\u064B' && ch <= '\u0652') removed = true;
+            else plain.append(ch);
+        }
+        return removed ? plain.toString() : null;
+    }
+
+    private static boolean arabicLetter(char c) {
+        return (c >= '\u0621' && c <= '\u063A') || (c >= '\u0641' && c <= '\u064A');
+    }
+
+    private String singleExactReading(String word) {
+        if (word.length() < 2 || word.length() > 40) return null;
+        for (int i = 0; i < word.length(); i++) {
+            char c = word.charAt(i);
+            if (!arabicLetter(c)) return null;
+        }
+        int row = indexOf(word);
+        if (row < 0) return null;
+        String keep = null;
+        for (String form : forms[row]) {
+            int letters = 0;
+            boolean exact = true;
+            for (int i = 0; i < form.length(); i++) {
+                char ch = form.charAt(i);
+                if (ch >= '\u064B' && ch <= '\u0652' && letters > 0) continue;
+                if (letters == word.length() || ch != word.charAt(letters++)) { exact = false; break; }
+            }
+            if (!exact || letters != word.length()) continue;
+            if (keep != null && !keep.equals(form)) return null;
+            keep = form;
+        }
+        return word.equals(keep) ? null : keep;
+    }
+
+    private static boolean selectionToken(int cp) {
+        int type = Character.getType(cp);
+        return Character.isLetterOrDigit(cp) || type == Character.NON_SPACING_MARK
+                || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK
+                || type == Character.FORMAT || cp == '_' || cp == '@' || cp == '/';
+    }
+
     /**
      * Whole-text tashkeel (the ClipEdit tool surface): every maximal Arabic
      * run that the index covers (mode-gated) is replaced by its first

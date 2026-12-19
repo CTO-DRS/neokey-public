@@ -28,15 +28,40 @@ import java.net.URL;
  */
 public class WriterActivity extends Screen {
     static final String EXTRA_CTX = "ctx", EXTRA_FROM_KB = "kb";
+    private static final String EXTRA_STRUCTURED = "structured_draft";
+    private final WritingProvider localWriting = LocalWritingProvider.INSTANCE;
     private int cat, tone = 1, lang, variant;
     private EditText to, from, topic, result;
     private LinearLayout body;
     private boolean fromKeyboard;
     private TextView aiBtn, count;
+    private final WriterRequest writerRequest = new WriterRequest();
+    private android.app.AlertDialog writerConsent;
+
+    @Override protected void onResume() {
+        super.onResume();
+        writerRequest.resume();
+        updateImproveButton();
+    }
+
+    @Override protected void onPause() {
+        writerRequest.pause();
+        if (writerConsent != null) writerConsent.dismiss();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        writerRequest.close();
+        super.onDestroy();
+    }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_STRUCTURED, false)) {
+            showStructuredDraft();
+            return;
+        }
         // W54: templates live in assets/writer_templates.txt (law 6) — strict load, fail-closed
         try (java.io.InputStream in = getAssets().open("writer_templates.txt")) {
             java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
@@ -69,12 +94,83 @@ public class WriterActivity extends Screen {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void afterTextChanged(Editable e) { count.setText(e.length() + " حرف · قابل للتعديل"); }
         });
+        TextWatcher invalidate = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { writerRequest.changed(); }
+            @Override public void afterTextChanged(Editable e) { }
+        };
+        for (EditText field : new EditText[]{to, from, topic, result}) field.addTextChangedListener(invalidate);
         build();
         generate();
     }
 
+    private void showStructuredDraft() {
+        header("تركيب رسالة", getString(R.string.nk_migration_writeractivity_108), "edit_note");
+        EditText greeting = structuredField("التحية (اختياري)", false);
+        EditText recipient = structuredField("اسم المستلم (اختياري)", false);
+        EditText message = structuredField("نص الرسالة", true);
+        EditText closing = structuredField("الخاتمة (اختياري)", false);
+        EditText signature = structuredField("التوقيع (اختياري)", false);
+        TextView preview = text("", 16, Typeface.NORMAL, Color.WHITE);
+        preview.setTextIsSelectable(true);
+        preview.setSaveEnabled(false);
+        TextView copyDraft = button("نسخ المسودة", "copy", false, v -> {
+            String reviewed = preview.getText().toString();
+            String current = StructuredDraft.format(greeting.getText().toString(), recipient.getText().toString(),
+                    message.getText().toString(), closing.getText().toString(), signature.getText().toString());
+            if (current == null || !reviewed.equals(current)) {
+                Toast.makeText(this, L.t("حدّث المعاينة قبل النسخ"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard == null) return;
+            ClipData clip = ClipData.newPlainText("NeoKey", reviewed);
+            if (android.os.Build.VERSION.SDK_INT >= 24) {
+                android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                clip.getDescription().setExtras(extras);
+            }
+            clipboard.setPrimaryClip(clip);
+            Toast.makeText(this, L.t("نُسخت المسودة"), Toast.LENGTH_SHORT).show();
+        });
+        copyDraft.setEnabled(false);
+        root.addView(button("معاينة الرسالة", "edit_note", true, v -> {
+            String draft = StructuredDraft.format(greeting.getText().toString(), recipient.getText().toString(),
+                    message.getText().toString(), closing.getText().toString(), signature.getText().toString());
+            preview.setText(draft == null ? "" : draft);
+            copyDraft.setEnabled(draft != null);
+            if (draft == null) message.setError(L.t("اكتب نص الرسالة أولاً"));
+        }), top(12));
+        root.addView(preview, top(12));
+        root.addView(copyDraft, top(12));
+        TextWatcher clear = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                preview.setText("");
+                copyDraft.setEnabled(false);
+            }
+            @Override public void afterTextChanged(Editable s) { }
+        };
+        for (EditText field : new EditText[]{greeting, recipient, message, closing, signature}) field.addTextChangedListener(clear);
+    }
+
+    private EditText structuredField(String hint, boolean multiline) {
+        EditText field = edit(hint, multiline);
+        field.setSaveEnabled(false);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(
+                multiline ? StructuredDraft.BODY_LIMIT : StructuredDraft.SHORT_LIMIT)});
+        if (!multiline) field.setSingleLine(true);
+        root.addView(field, top(8));
+        return field;
+    }
+
     private void build() {
         body.removeAllViews();
+        body.addView(button("تركيب رسالة من حقول", "edit_note", false, v -> {
+            Intent intent = new Intent(this, WriterActivity.class);
+            intent.putExtra(EXTRA_STRUCTURED, true);
+            startActivity(intent);
+        }));
         sectionIn("نوع الرسالة");
         body.addView(chips(Writer.CATS, cat, v -> { cat = v; variant = 0; save(); build(); generate(); }));
         if (cat != Writer.SHORT) {
@@ -144,9 +240,11 @@ public class WriterActivity extends Screen {
                 : getString(R.string.nk_writeractivity_sectionin_2),
                 13, Typeface.NORMAL, 0xFFB9BECA);
         ai.addView(note);
+        aiBtn = null;
         if (hasKey) {
             aiBtn = button("حسّن الصياغة", "ai", true, v -> improve());
             ai.addView(aiBtn, top(10));
+            updateImproveButton();
         }
         TextView cfg = text(hasKey ? "تغيير المفتاح أو النموذج" : "إضافة مفتاح", 13, Typeface.BOLD, 0xFF93B4FF);
         cfg.setPadding(0, (int) (12 * dp), 0, (int) (4 * dp));
@@ -272,6 +370,7 @@ public class WriterActivity extends Screen {
             int i = 0;
             for (int k = 0; k < vals.length; k++) if (vals[k].equals(c)) i = k;
             String next = vals[(i + 1) % vals.length];
+            writerRequest.changed();
             Theme.prefs(this).edit().putString(pref, next).apply();
             row.setText(label + " · " + nameOf(next, vals, names));
         });
@@ -289,7 +388,7 @@ public class WriterActivity extends Screen {
         String src = result.getText().toString().trim();
         if (src.isEmpty()) src = clipText();
         if (src.trim().isEmpty()) { Toast.makeText(this, L.t(getString(R.string.nk_writeractivity_localsummarize_1)), Toast.LENGTH_SHORT).show(); return; }
-        String out = Assistant.summarize(src, 3);
+        String out = localWriting.summarize(src, 3);
         if (out.trim().isEmpty()) { Toast.makeText(this, L.t("ما قدرت ألخص هذا النص"), Toast.LENGTH_SHORT).show(); return; }
         result.setText(out);
         result.setTextDirection(View.TEXT_DIRECTION_RTL);
@@ -300,7 +399,7 @@ public class WriterActivity extends Screen {
         String src = result.getText().toString().trim();
         if (src.isEmpty()) src = clipText();
         if (src.trim().isEmpty()) { Toast.makeText(this, L.t(getString(R.string.nk_writeractivity_localrephrase_1)), Toast.LENGTH_SHORT).show(); return; }
-        result.setText(Assistant.rephrase(src, mode));
+        result.setText(localWriting.rephrase(src, mode));
         result.setTextDirection(View.TEXT_DIRECTION_RTL);
         Toast.makeText(this, L.t(getString(R.string.nk_writeractivity_localrephrase_2)), Toast.LENGTH_SHORT).show();
     }
@@ -309,7 +408,7 @@ public class WriterActivity extends Screen {
         String src = result.getText().toString().trim();
         if (src.isEmpty()) src = topic.getText().toString().trim();
         final String note = src;
-        final String[] d3 = Assistant.tones(note);
+        final String[] d3 = localWriting.tones(note);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (12 * dp);
@@ -428,12 +527,14 @@ public class WriterActivity extends Screen {
                 .setPositiveButton(L.t("حفظ"), (d, w) -> {
                     // G1: التخزين مشفراً (KeyGuard) — النص الصريح لا يُكتب أبداً،
                     // وأي نص صريح قديم يُرحَّل ويُمسح عند أول حفظ/قراءة.
+                    writerRequest.changed();
                     saveAiKey(key.getText().toString().trim());
                     Theme.prefs(this).edit()
                             .putString("ai_model", model.getText().toString().trim().isEmpty() ? "openrouter/auto" : model.getText().toString().trim()).apply();
                     build();
                 })
                 .setNeutralButton(L.t("حذف المفتاح"), (d, w) -> {
+                    writerRequest.changed();
                     Theme.prefs(this).edit().remove("ai_key").remove("ai_key_enc").apply();
                     build();
                 })
@@ -441,31 +542,61 @@ public class WriterActivity extends Screen {
                 .show();
     }
 
-    private void improve() {
-        final String draft = result.getText().toString();
-        if (draft.trim().isEmpty()) return;
-        // D1 (الأسبوع 6): بوابة الأذونات قبل أي اتصال خارجي — فشل مغلق
+    private NetGate.Decision writerDecision(boolean consent) {
         SharedPreferences gp = Theme.prefs(this);
-        NetGate.Decision gd = NetGate.full(gp.getString(NetGate.MASTER_PREF, "off"),
-                gp.getString(NetGate.capPref(NetGate.CAP_WRITER_AI), "off"), NetGate.CAP_WRITER_AI, false);
-        audit(gd);
+        return NetGate.full(gp.getString(NetGate.MASTER_PREF, "off"),
+                gp.getString(NetGate.capPref(NetGate.CAP_WRITER_AI), "off"), NetGate.CAP_WRITER_AI, consent);
+    }
+
+    private String currentModel() { return Theme.prefs(this).getString("ai_model", "openrouter/auto"); }
+    private String currentStyle() { return Writer.CATS[cat] + "، بأسلوب " + Writer.TONES[Math.min(tone, 2)]; }
+
+    private void updateImproveButton() {
+        if (aiBtn == null) return;
+        aiBtn.setEnabled(!writerRequest.busy());
+        aiBtn.setText(L.t(writerRequest.busy() ? "جاري التحسين…" : "حسّن الصياغة"));
+    }
+
+    private void improve() {
+        if (isFinishing() || writerConsent != null) return;
+        WriterRequest.Snapshot snapshot = writerRequest.prepare(result.getText().toString(), currentModel(), currentStyle());
+        if (snapshot == null) return;
+        NetGate.Decision gd = writerDecision(false);
         if (gd.ask) {
-            new android.app.AlertDialog.Builder(this)
+            audit(gd);
+            writerConsent = new android.app.AlertDialog.Builder(this)
                     .setTitle(L.t("إذن اتصال خارجي"))
-                    .setMessage(L.t(getString(R.string.nk_writeractivity_audit_1)))
-                    .setPositiveButton(L.t("أسمح بهذا الإرسال"), (d, w) -> {
-                        audit(NetGate.ALLOW_ASK);
-                        doImprove();
-                    })
+                    .setMessage(L.t(getString(R.string.nk_writeractivity_audit_1)) + "\n" + snapshot.model
+                            + "\n\n" + snapshot.draft)
+                    .setPositiveButton(L.t("أسمح بهذا الإرسال"), (d, w) -> dispatchImprove(snapshot, true))
                     .setNegativeButton(L.t("لا"), (d, w) -> audit(NetGate.DENY_CAP))
-                    .show();
+                    .create();
+            writerConsent.setOnDismissListener(d -> {
+                writerRequest.cancel(snapshot);
+                if (writerConsent == d) writerConsent = null;
+            });
+            writerConsent.show();
             return;
         }
-        if (!gd.allowed) {
-            Toast.makeText(this, L.t(getString(R.string.nk_writeractivity_doimprove_1)), Toast.LENGTH_LONG).show();
+        dispatchImprove(snapshot, false);
+    }
+
+    private void dispatchImprove(WriterRequest.Snapshot snapshot, boolean consent) {
+        NetGate.Decision base = writerDecision(false);
+        if (isFinishing() || (consent ? !base.ask : !base.allowed)) {
+            writerRequest.cancel(snapshot);
+            if (!isFinishing()) {
+                if (!base.allowed && !base.ask) audit(base);
+                Toast.makeText(this, L.t(getString(R.string.nk_writeractivity_doimprove_1)), Toast.LENGTH_LONG).show();
+            }
             return;
         }
-        doImprove();
+        if (!writerRequest.begin(snapshot, result.getText().toString(), currentModel(), currentStyle())) {
+            Toast.makeText(this, L.t(getString(R.string.nk_migration_writeractivity_595)), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        audit(writerDecision(consent));
+        doImprove(snapshot);
     }
 
     /** سجل تدقيق محلي: القدرة والقرار والزمن فقط — لا نص مستخدم أبداً (آخر 20 سطراً). */
@@ -559,24 +690,24 @@ public class WriterActivity extends Screen {
         p.edit().putString("ai_key_enc", KeyGuard.seal(plain, k)).remove("ai_key").apply();
     }
 
-    private void doImprove() {
-        final String draft = result.getText().toString();
-        if (draft.trim().isEmpty()) return;
-        final String key = loadAiKey();   // G1: يُفك من المغلف وقت الاستخدام فقط
-        final String model = Theme.prefs(this).getString("ai_model", "openrouter/auto");
-        final String style = Writer.CATS[cat] + "، بأسلوب " + Writer.TONES[Math.min(tone, 2)];
-        if (aiBtn != null) { aiBtn.setEnabled(false); aiBtn.setText("جاري التحسين…"); }
+    private void doImprove(WriterRequest.Snapshot snapshot) {
+        final String key = loadAiKey();
+        if (key.isEmpty()) {
+            finishImprove(snapshot, null, L.t("مفتاح المحرك غير متاح"));
+            return;
+        }
+        updateImproveButton();
         new Thread(() -> {
             long t0 = SystemClock.uptimeMillis();
             String out = null, err = null;
             try {
                 org.json.JSONObject req = new org.json.JSONObject();
-                req.put("model", model);
+                req.put("model", snapshot.model);
                 org.json.JSONArray msgs = new org.json.JSONArray();
                 msgs.put(new org.json.JSONObject().put("role", "system").put("content",
-                        "You are a professional writing assistant. Improve the user's message (" + style + ") for clarity, grammar and a professional tone. "
+                        "You are a professional writing assistant. Improve the user's message (" + snapshot.style + ") for clarity, grammar and a professional tone. "
                                 + "Keep the same language, meaning, names and placeholders in [brackets]. Return only the improved message text."));
-                msgs.put(new org.json.JSONObject().put("role", "user").put("content", draft));
+                msgs.put(new org.json.JSONObject().put("role", "user").put("content", snapshot.draft));
                 req.put("messages", msgs);
                 HttpURLConnection c = (HttpURLConnection) new URL("https://openrouter.ai/api/v1/chat/completions").openConnection();
                 c.setConnectTimeout(15000);
@@ -605,13 +736,19 @@ public class WriterActivity extends Screen {
             Perf.record("ai", SystemClock.uptimeMillis() - t0);
             Perf.flush();
             final String fo = out, fe = err;
-            runOnUiThread(() -> {
-                if (aiBtn != null) { aiBtn.setEnabled(true); aiBtn.setText("حسّن الصياغة"); }
-                if (fo != null && !fo.isEmpty()) {
-                    result.setText(fo);
-                    Toast.makeText(this, L.t("جاهزة. راجعها وعدّل قبل الإدراج"), Toast.LENGTH_SHORT).show();
-                } else Toast.makeText(this, fe == null ? "ما رجع نص" : fe, Toast.LENGTH_LONG).show();
-            });
+            runOnUiThread(() -> finishImprove(snapshot, fo, fe));
         }).start();
+    }
+
+    private void finishImprove(WriterRequest.Snapshot snapshot, String out, String err) {
+        if (isFinishing() || isDestroyed()) return;
+        boolean current = writerRequest.finish(snapshot, result.getText().toString(), currentModel(), currentStyle());
+        updateImproveButton();
+        NetGate.Decision policy = writerDecision(false);
+        if (!current || (!policy.ask && !policy.allowed)) return;
+        if (out != null && !out.isEmpty()) {
+            result.setText(out);
+            Toast.makeText(this, L.t("جاهزة. راجعها وعدّل قبل الإدراج"), Toast.LENGTH_SHORT).show();
+        } else Toast.makeText(this, err == null ? "ما رجع نص" : err, Toast.LENGTH_LONG).show();
     }
 }

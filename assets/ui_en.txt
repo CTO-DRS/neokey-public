@@ -911,3 +911,48 @@ RGB حي	Live RGB
 الاختصار لازم كلمة واحدة بلا مسافات وغير مستخدم	The shortcut must be one unused word with no spaces
 أُزيل الاختصار	Shortcut removed
 انحفظ الاختصار	Shortcut saved
+راجع النص التالي قبل إرساله إلى openrouter.ai باستخدام مفتاحك. النموذج:	Review the text below before sending it to openrouter.ai using your key. Model:
+تغيّرت المسودة أو إعداداتها. راجعها وأعد المحاولة	The draft or its settings changed. Review it and try again.
+مفتاح المحرك غير متاح	The provider key is unavailable.
+تغيّرت المثبّتات. راجع القائمة وحاول مرة أخرى	Pins changed. Check the list and try again.
+تشكيل النص المحدد	Diacritize selection
+معاينة التشكيل	Diacritics preview
+الكلمات التي لها أكثر من قراءة تبقى كما كتبتها.	Words with more than one reading are left as written.
+قبل	Before
+بعد	After
+اقتراحات من القاموس	Dictionary suggestions
+اقتراحات محلية · العربية	Local suggestions: Arabic
+اقتراحات محلية · الإنجليزية	Local suggestions: English
+حرف مكرر	Repeated letter
+إكمال الكلمة	Word completion
+تغيّر النص أو موضعه	The text or its position changed
+إزالة الحركات من النص المحدد	Remove vowel marks from selection
+معاينة إزالة الحركات	Vowel-mark removal preview
+إحصاءات النص المحدد	Selected text statistics
+معاينة الإحصاءات	Statistics preview
+محارف Unicode مع المسافات والحركات	Unicode characters including spaces and marks
+وقت القراءة بالثواني (تقديري)	Estimated reading time in seconds
+التقدير على أساس ٢٠٠ كلمة في الدقيقة.	Based on 200 words per minute.
+ابحث في الأوامر السريعة	Search quick commands
+استيراد ملف	Import file
+تصدير ملف	Export file
+ملف الاختصارات نص مقروء وغير مشفر. اختر مكان الحفظ بعناية.	The shortcut file is readable and unencrypted. Choose where to save it carefully.
+اختر مكان الحفظ	Choose where to save
+تغيّرت قائمة الاختصارات	The shortcut list changed
+تعذر تجهيز ملف الاختصارات	Could not prepare the shortcut file
+تعذر فتح مدير الملفات	Could not open the file picker
+حُفظ ملف الاختصارات	Shortcut file saved
+تعذر حفظ ملف الاختصارات	Could not save the shortcut file
+ملف الاختصارات غير صالح أو كبير جداً	The shortcut file is invalid or too large
+تُضاف إلى القائمة	New entries to add
+مطابقة لما هو محفوظ	Already saved and identical
+تعارضات تُترك كما هي	Conflicts left unchanged
+لا تتسع لها القائمة	Skipped because the list is full
+معاينة الاستيراد	Import preview
+استيراد الجديد	Import new shortcuts
+أُضيفت الاختصارات الجديدة	New shortcuts added
+عدد الكلمات	Word count
+إغلاق	Close
+الأوامر السريعة	Quick commands
+تغيّر الأمر أو موضعه	The shortcut or its position changed
+أمر:	Command:

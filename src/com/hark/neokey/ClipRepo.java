@@ -31,7 +31,7 @@ final class ClipRepo {
     // add() results
     static final int OK = 0, BUMPED = 1, EMPTY = 2, TOO_LARGE = 3, VERIFY_FAIL = 4, ERROR = 5;
     // pin() results
-    static final int PIN_OK = 0, PIN_ALREADY = 1, PIN_FULL = 2, PIN_MISSING = 3;
+    static final int PIN_OK = 0, PIN_ALREADY = 1, PIN_FULL = 2, PIN_MISSING = 3, PIN_STALE = 4;
 
     static final String[] CREATE = {
         "CREATE TABLE IF NOT EXISTS clips(" +
@@ -245,6 +245,9 @@ final class ClipRepo {
     }
 
     private String locate(long id, String q) {
+        // A match longer than the preview cannot be highlighted completely. Keep
+        // its real SQL hit but do not run the window fallback for that preview.
+        if (q.codePointCount(0, q.length()) > ClipItem.PREVIEW + 80) return null;
         List<Object[]> r = db.query("SELECT instr(norm, ?), len FROM clips WHERE id=?", q, id);
         if (r.isEmpty()) return null;
         long pos = num(r.get(0)[0]), len = num(r.get(0)[1]);
@@ -257,7 +260,9 @@ final class ClipRepo {
             int[] m = ClipNorm.find(chunk, q);
             if (m != null) {
                 int from = Math.max(0, m[0] - 40);
+                if (from > 0 && Character.isLowSurrogate(chunk.charAt(from))) from--;
                 int to = Math.min(chunk.length(), from + ClipItem.PREVIEW + 80);
+                if (to < chunk.length() && Character.isLowSurrogate(chunk.charAt(to))) to--;
                 return chunk.substring(from, to);
             }
         }
@@ -341,9 +346,15 @@ final class ClipRepo {
     int replacePin(long drop, long id) {
         db.begin();
         try {
+            List<Object[]> target = db.query("SELECT pinned FROM clips WHERE id=?", id);
+            if (target.isEmpty()) { db.rollback(); return PIN_MISSING; }
+            if (num(target.get(0)[0]) != 0 || drop <= 0 || pinCount() != MAX_PINS || lastPin() != drop) {
+                db.rollback();
+                return PIN_STALE;
+            }
             unpin(drop);
             int r = pin(id);
-            if (r != PIN_OK && r != PIN_ALREADY) { db.rollback(); return r; }
+            if (r != PIN_OK) { db.rollback(); return r; }
             db.commit();
             return r;
         } catch (RuntimeException e) {
@@ -606,6 +617,13 @@ final class ClipRepo {
     String shortcutOf(long id) {
         List<Object[]> r = db.query("SELECT shortcut FROM clips WHERE id=?", id);
         return r.isEmpty() || r.get(0)[0] == null ? null : (String) r.get(0)[0];
+    }
+
+    /** Resolve both the same shortcut and the row the strip offered in one query. */
+    String textForShortcut(long id, String shortcut) {
+        if (shortcut == null || shortcut.isEmpty()) return null;
+        List<Object[]> rows = db.query("SELECT text FROM clips WHERE id=? AND kind=0 AND shortcut=?", id, shortcut);
+        return rows.isEmpty() ? null : (String) rows.get(0)[0];
     }
 
     /** The live token → clip-id map the suggestion strip expands from. */

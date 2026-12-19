@@ -599,3 +599,11 @@ Identity reset: the three parallel version lines (weekly git tags v1.2-week18…
 User reported crash «نيو كيبورد يستمر في التوقف» after tapping settings on v17.0. Cause not found yet (static review found nothing; Robolectric attempt failed, sandbox reset wiped ~/.m2).
 Added diagnostics: Perf crash handler writes full stack to filesDir/last_crash.txt (also installed in SetupActivity.onCreate); SetupActivity.showLastCrash() shows it once as errorCard with copy button; showTab() wraps tab builders in try/catch → errorCard. Waiting for the user's copied stack trace.
 - Clipboard overhaul requested (big spec). Phase 1 audit done: docs/clipboard-audit.md. Phases 2-4 done (v20.1). Next: phase 5 import/export (SAF, TXT/JSON/CSV, preview, duplicates), phase 6 library (categories, tags, templates tab, shortcuts, text tools), drag reorder (now ▲▼).
+
+## DEX-BUDGET-2026-12-19 — W174 and Kotlin transition
+
+The owner approved a fixed **750,000-byte** R8 DEX ceiling on 2026-12-19 to keep W174 features intact during the native Kotlin migration. This replaces 610,000 bytes; it is a project guard, not an Android platform limit. Keep the existing hard gates. Re-measure after the Compose screen migration and require a separate owner decision before any later ceiling change.
+
+Same R8 Full Mode 9.5.33, Android SDK 36 and real aapt2 resources: G3i `278778e` measured 608,504 B (11/11 manifest components kept); W174 integration `94d27e2` measured 667,884 B; Kotlin local suggestions `eefc610` measured 669,768 B; Kotlin gesture classifier `1276fce` measured 670,328 B. The current pre-Compose headroom is 79,672 B. These are local shrink measurements, not a signed build, store release, or device acceptance. Archive proofs and old measurements remain unchanged.
+
+Follow-up, restoring the unmodified trim guard: 20 distinct W174 UI strings (21 occurrences) moved with identical values into `res/values/strings.xml`. Local R8 measured 668,544 B, saving 1,784 B and leaving 81,456 B of headroom before Compose.

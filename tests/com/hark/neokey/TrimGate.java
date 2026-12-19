@@ -47,15 +47,16 @@ import java.util.regex.Pattern;
  *      the coupled count to equal the number of moved strings whose text is a
  *      ui_en.txt key, and prints it (zero moved-but-decoupled strings).
  *
- * Verdict: TRIM_GATE_OK entries=… dex=…/610000 saved=… / TRIM_GATE_FAILED <tag>.
+ * Verdict: TRIM_GATE_OK entries=… dex=…/750000 saved=… / TRIM_GATE_FAILED <tag>.
  * Pure JVM — zero android.*.
  */
 public final class TrimGate {
 
-    static final int CEILING = 610000;   // W69-CEILING-RAISE (capacity_ledger ceiling.raised — the measured raise; was 513000; W57 had raised 512000→513000)
-    static final int PRE_TRIM_DEX = 610000;   // the W58 re-anchor: the W21 shipped record (518,688) was the proxy until W58 crossed it with NEW engine code (+8592 documented) — after W58 the regrowth proxy rides the ceiling; the trim's own behavioral laws (the saved-floor + the roundtrip proof) carry the regrowth detection
+    static final int CEILING = 750000; // DEX-BUDGET-2026-12-19; see NOTES.md
+    // The existing hard regrowth proxy tracks the live ceiling after measured owner decisions.
+    static final int PRE_TRIM_DEX = CEILING;
     static final int MIN_LIT_BYTES = 60;      // same cutoff as the move tool
-    static final int PIN_ENTRIES = 147;       // G1/W132: +3 (translate consent + translate denied + keyguard fail — NEOKEY 1.0 GLOBAL security copy); W128: +1 (setup BankWatch step); W126: +3 (bank notice title/body/button); W117: +10 (W109–W117 guard toasts/chips + the signature/strip toggles moved to resources); W74: +3 (themechannel + channeltoast + channelrefuse — the curated channel bytes and its toasts); W71 was 123; change consciously W129 +1; W129c +3 (picture guide)
+    static final int PIN_ENTRIES = 167; // G3i/W174 merge: 20 exact UI strings moved; historical pin was 147.
     static final String[] SHELL_FILES = {
         "src/com/hark/neokey/SetupActivity.java",
         "src/com/hark/neokey/ClipIOActivity.java",
@@ -191,7 +192,7 @@ public final class TrimGate {
         File dex = new File("build/dex/classes.dex");
         ok(dex.isFile(), "no build/dex/classes.dex — run the r8 stage first");
         int dexBytes = (int) dex.length();
-        ok(dexBytes <= CEILING, "dex " + dexBytes + " > ceiling " + CEILING + " — trim, never raise");
+        ok(dexBytes <= CEILING, "dex " + dexBytes + " > ceiling " + CEILING + " — trim before shipping");
         ok(dexBytes < PRE_TRIM_DEX, "dex " + dexBytes + " >= pre-trim shipped " + PRE_TRIM_DEX + " — the trim regressed");
         int saved = PRE_TRIM_DEX - dexBytes;
 

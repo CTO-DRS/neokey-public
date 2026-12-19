@@ -31,6 +31,8 @@ public class DialectTest {
         System.out.println((ok ? "PASS " : "FAIL ") + name);
     }
 
+    static boolean eq(Object a, Object b) { return a == null ? b == null : a.equals(b); }
+
     public static void main(String[] args) {
         run();
         System.out.println("RESULT " + pass + " passed, " + fail + " failed");
@@ -131,5 +133,25 @@ public class DialectTest {
         }
         check("مجموعة البوابة الكاملة عبر نفس المحرك (64 صف، دقة ≥85%)", tot == 64 && ok >= 55);
         System.out.println("CURATED_SET " + ok + "/" + tot);
+        System.out.println("== clipUri: trailing punctuation ==");
+        check("balanced parens stay in the url", eq(Dialect.clipUri("شوف https://en.wikipedia.org/wiki/Apple_(fruit)"), "https://en.wikipedia.org/wiki/Apple_(fruit)"));
+        check("stray closing paren drops", eq(Dialect.clipUri("https://x.com/a)."), "https://x.com/a"));
+        check("one stray of two drops", eq(Dialect.clipUri("https://x.com/f(a))"), "https://x.com/f(a)"));
+        check("tracker params are not clipUri's job", eq(Dialect.clipUri("https://x.com/p?utm_source=a"), "https://x.com/p?utm_source=a"));
+        check("www host gains https", eq(Dialect.clipUri("www.example.com/x"), "https://www.example.com/x"));
+
+        System.out.println("== arabizi: locale safety ==");
+        {
+            java.util.Locale def = java.util.Locale.getDefault();
+            try {
+                java.util.Locale.setDefault(new java.util.Locale("tr", "TR"));
+                check("sanity: default-locale I folds to dotless i under tr", "I".toLowerCase().equals("\u0131"));
+                Map<String, String> az = new HashMap<>();
+                az.put("in", "\u0625\u0646");
+                check("arabizi dict lookup is locale-safe", eq(Dialect.arabizi("IN", az), "\u0625\u0646"));
+            } finally {
+                java.util.Locale.setDefault(def);
+            }
+        }
     }
 }

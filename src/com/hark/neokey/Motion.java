@@ -158,4 +158,89 @@ final class Motion {
         while (n > 1 && tot > avail * 1.35f) tot -= w[--n];
         return n;
     }
+
+    // ---------------------------------------------------------------- W125 emoji float
+    /** The tapped emoji rises off its key, floats briefly, fades — drawing only, typing never waits. */
+    static final long EFLOAT_MS = 900;
+    /** Rise distance in dp over the effect's life. */
+    static final float EFLOAT_DP = 140;
+
+    /** Rise progress 0..1 (ease-out cubic); t >= EFLOAT_MS means the float is done. */
+    static float floatRise(long t) {
+        if (t <= 0) return 0f;
+        if (t >= EFLOAT_MS) return 1f;
+        float x = t / (float) EFLOAT_MS;
+        return 1f - (1f - x) * (1f - x) * (1f - x);
+    }
+
+    /** Disc and emoji alpha: full until 55% of the float, then linearly out to 0. */
+    static float floatAlpha(long t) {
+        if (t <= 0) return 1f;
+        if (t >= EFLOAT_MS) return 0f;
+        float x = t / (float) EFLOAT_MS;
+        return x < 0.55f ? 1f : 1f - (x - 0.55f) / 0.45f;
+    }
+
+    /** Pop scale: 0.6 -> 1.12 over the first 30% (spring overshoot), then steady. */
+    static float floatScale(long t) {
+        if (t <= 0) return 0.6f;
+        float x = t / (float) (EFLOAT_MS * 0.3f);
+        if (x >= 1f) return 1.12f;
+        return 0.6f + 0.52f * spring(x);
+    }
+
+    /** The floating disc's color by spawn order — the vivid set from the reference motion. */
+    static int floatDisc(int seed) {
+        final int[] P = {0x8B5CF6, 0xEC4899, 0x22C55E, 0x3B82F6, 0xF97316, 0xEF4444, 0x14B8A6};
+        return P[Math.floorMod(seed, P.length)];
+    }
+
+    /** A float's centre never crosses the board's top inset: the whole disc stays visible. */
+    static float floatClampY(float y, float topInset, float radius) {
+        return Math.max(y, topInset + radius);
+    }
+
+    // ---------------------------------------------------------------- W127 gesture effects
+    /** Glide gather: the finished glide trail's dots flow into the last letter. */
+    static final long GATHER_MS = 340;
+    /** Space ripple: two soft rings widen from the tap point across the bar. */
+    static final long RIPPLE_MS = 420;
+
+    /** Gather progress 0..1 (ease-in-out cubic); done at GATHER_MS. */
+    static float gatherT(long t) {
+        if (t <= 0) return 0f;
+        if (t >= GATHER_MS) return 1f;
+        float x = t / (float) GATHER_MS;
+        return x < 0.5f ? 4f * x * x * x : 1f - (float) Math.pow(-2f * x + 2f, 3) / 2f;
+    }
+
+    /** Dot position along its way to the target: a convex blend, so it never leaves the trail's own box. */
+    static float gatherLerp(float from, float to, float p) { return from + (to - from) * p; }
+
+    /** Gather alpha: bright while travelling, fading over the last 35%. */
+    static float gatherAlpha(long t) {
+        if (t <= 0) return 1f;
+        if (t >= GATHER_MS) return 0f;
+        float x = t / (float) GATHER_MS;
+        return x < 0.65f ? 1f : 1f - (x - 0.65f) / 0.35f;
+    }
+
+    /** Ring reach 0..1 for ring n (0 or 1; ring 1 trails by 90ms). */
+    static float rippleReach(long t, int ring) {
+        long u = t - ring * 90L;
+        if (u <= 0) return 0f;
+        if (u >= RIPPLE_MS) return 1f;
+        float x = u / (float) RIPPLE_MS;
+        return 1f - (1f - x) * (1f - x);
+    }
+
+    /** Ring alpha: starts soft, fades to 0 as the ring reaches its full width; 0 outside its life. */
+    static float rippleAlpha(long t, int ring) {
+        long u = t - ring * 90L;
+        if (u <= 0 || u >= RIPPLE_MS) return 0f;
+        return 0.55f * (1f - u / (float) RIPPLE_MS);
+    }
+
+    /** True when the whole effect (both rings) is over. */
+    static boolean rippleDone(long t) { return t >= RIPPLE_MS + 90L; }
 }
