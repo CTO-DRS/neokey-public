@@ -59,6 +59,12 @@ kotlin-compiler-2.5.0.zip eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af9
 kotlin-stdlib.jar 6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7
 kotlin-annotations.jar ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"
 
+
+# CI uses the same pins to verify downloaded tools before the first gate runs.
+if [ "${1:-}" = "--print-pins" ]; then
+  printf '%s\n' "$PINS" | awk 'NF == 2 {print $2 "  " $1}'
+  exit 0
+fi
 VC=$(grep -o 'versionCode="[0-9]*"' AndroidManifest.xml | grep -o '[0-9]*')
 VN=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
 [ "$VC" = "$PUB_VC" ] || fail "anchor.identity.vc (manifest declares $VC — the rebuild week is $PUB_VC)"
