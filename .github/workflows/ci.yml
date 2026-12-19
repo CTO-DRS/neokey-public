@@ -50,6 +50,16 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
 
+      - name: Install pinned Kotlin compiler for unsigned build and R8
+        run: |
+          curl -fsSLo /tmp/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip
+          echo 'eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27  /tmp/kotlin-compiler.zip' | sha256sum --check --strict
+          mkdir -p tools/kotlinc
+          unzip -oq /tmp/kotlin-compiler.zip -d tools/kotlinc
+          cp tools/kotlinc/kotlinc/lib/kotlin-stdlib.jar tools/kotlin-stdlib.jar
+          cp tools/kotlinc/kotlinc/lib/annotations-13.0.jar tools/kotlin-annotations.jar
+          echo "$PWD/tools/kotlinc/kotlinc/bin" >> "$GITHUB_PATH"
+
       - name: Install SDK pieces expected by the build scripts
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
