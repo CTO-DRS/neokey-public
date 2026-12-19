@@ -10,7 +10,6 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -74,12 +73,9 @@ final class Dictionary {
             while ((line = r.readLine()) != null) if (!line.isEmpty()) list.add(line);
             r.close();
             final int n = list.size();
-            Integer[] idx = new Integer[n];
             final String[] k = new String[n];
-            for (int i = 0; i < n; i++) { idx[i] = i; k[i] = norm(list.get(i)); }
-            Arrays.sort(idx, new Comparator<Integer>() {
-                @Override public int compare(Integer a, Integer b) { return k[a].compareTo(k[b]); }
-            });
+            for (int i = 0; i < n; i++) k[i] = norm(list.get(i));
+            int[] idx = orderByKey(k, null);
             String[] w = new String[n], kk = new String[n];
             int[] s = new int[n];
             int[] rk = new int[n];
@@ -190,15 +186,7 @@ final class Dictionary {
                 W[old + i] = nw.get(i); K[old + i] = norm(nw.get(i));
                 S[old + i] = PACK_SCORE; R[old + i] = nr.get(i);
             }
-            Integer[] idx = new Integer[tot];
-            for (int i = 0; i < tot; i++) idx[i] = i;
-            final String[] fk = K; final int[] fr = R;
-            Arrays.sort(idx, new Comparator<Integer>() {
-                @Override public int compare(Integer a, Integer b) {
-                    int c = fk[a].compareTo(fk[b]);
-                    return c != 0 ? c : fr[a] - fr[b];
-                }
-            });
+            int[] idx = orderByKey(K, R);
             String[] w2 = new String[tot], k2 = new String[tot];
             int[] s2 = new int[tot], r2 = new int[tot];
             for (int i = 0; i < tot; i++) {
@@ -207,6 +195,42 @@ final class Dictionary {
             this.words = w2; this.keys = k2; this.base = s2; this.rank = r2;
             return m;
         }
+    }
+
+    /** Stable primitive index sort: same order as the former boxed sort, without
+     * creating one Integer per corpus row. Ranks are optional secondary keys. */
+    static int[] orderByKey(String[] keys, int[] ranks) {
+        int n = keys.length;
+        if (ranks != null && ranks.length != n) throw new IllegalArgumentException("rank length");
+        int[] order = new int[n];
+        for (int i = 0; i < n; i++) order[i] = i;
+        if (n < 2) return order;
+        int[] next = new int[n];
+        for (int width = 1; width < n; width = width >= n - width ? n : width * 2) {
+            for (int start = 0; start < n;) {
+                int middle = start + Math.min(width, n - start);
+                int end = middle + Math.min(width, n - middle);
+                if (middle == end || compareIndex(keys, ranks, order[middle - 1], order[middle]) <= 0) {
+                    System.arraycopy(order, start, next, start, end - start);
+                } else {
+                    int left = start, right = middle, k = start;
+                    while (left < middle && right < end) {
+                        if (compareIndex(keys, ranks, order[left], order[right]) <= 0) next[k++] = order[left++];
+                        else next[k++] = order[right++];
+                    }
+                    if (left < middle) System.arraycopy(order, left, next, k, middle - left);
+                    else if (right < end) System.arraycopy(order, right, next, k, end - right);
+                }
+                start = end;
+            }
+            int[] swap = order; order = next; next = swap;
+        }
+        return order;
+    }
+
+    private static int compareIndex(String[] keys, int[] ranks, int a, int b) {
+        int c = keys[a].compareTo(keys[b]);
+        return c != 0 || ranks == null ? c : Integer.compare(ranks[a], ranks[b]);
     }
 
     /** Arabic-insensitive key: hamza forms, taa marbuta, alef maqsura folded; lowercase for English. */
@@ -355,6 +379,54 @@ final class Dictionary {
         for (int i = lower(k, key); i < k.length && k[i].equals(key); i++)
             if (w[i].equalsIgnoreCase(word)) return r[i];
         return -1;
+    }
+
+    /** Exact shipped-corpus spelling, with no frequency contribution from the user's history. */
+    int shippedRank(String spelling) {
+        if (!loaded || spelling == null || spelling.isEmpty()) return -1;
+        String key = norm(spelling);
+        String[] k, w; int[] r;
+        synchronized (this) { k = keys; w = words; r = rank; }
+        for (int i = lower(k, key); i < k.length && k[i].equals(key); i++) {
+            if (r[i] < baseRankN && w[i].equals(spelling)) return r[i];
+        }
+        return -1;
+    }
+
+    boolean supportsLocalSuggestions(boolean arabic) { return loaded && (arabic ? "ar" : "en").equals(lang); }
+
+    /** Look up a small ranked list without scoring or storing anything the user typed. */
+    List<String> shippedCompletions(String prefix, int maxRank, int cap) {
+        List<String> out = new ArrayList<>();
+        if (!loaded || prefix.isEmpty() || cap <= 0) return out;
+        String key = norm(prefix);
+        String[] k, w; int[] r;
+        synchronized (this) { k = keys; w = words; r = rank; }
+        int[] picks = new int[cap];
+        int count = 0;
+        for (int i = lower(k, key); i < k.length && k[i].startsWith(key); i++) {
+            if (r[i] >= Math.min(maxRank, baseRankN) || w[i].length() <= prefix.length()
+                    || !w[i].startsWith(prefix) || !literalSuggestionWord(w[i], "ar".equals(lang))) continue;
+            int at = 0;
+            while (at < count && r[picks[at]] < r[i]) at++;
+            if (at >= cap) continue;
+            int shift = Math.min(count, cap - 1) - at;
+            if (shift > 0) System.arraycopy(picks, at, picks, at + 1, shift);
+            picks[at] = i;
+            if (count < cap) count++;
+        }
+        for (int j = 0; j < count; j++) out.add(w[picks[j]]);
+        return out;
+    }
+
+    static boolean literalSuggestionWord(String s, boolean arabic) {
+        if (s.isEmpty() || s.length() > 24) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (arabic ? !((c >= '\u0621' && c <= '\u063A') || (c >= '\u0641' && c <= '\u064A'))
+                    : c < 'a' || c > 'z') return false;
+        }
+        return true;
     }
 
     /** Context evidence for (prev -> word): learned-pair count + corpus rank, 0 when unseen. */

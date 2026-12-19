@@ -204,7 +204,7 @@
     <!-- origin: WriterActivity.java:228 -->
     <string name="nk_writeractivity_localrephrase_2">إعادة صياغة محلية بقواعد جاهزة — راجعها قبل الإرسال</string>
     <!-- origin: WriterActivity.java:352 -->
-    <string name="nk_writeractivity_audit_1">يرسل المسودة الحالية فقط إلى openrouter.ai بمفتاحك الخاص، ولا يُخزن أي شيء عندنا. تسمح بهذا الإرسال؟</string>
+    <string name="nk_writeractivity_audit_1">راجع النص التالي قبل إرساله إلى openrouter.ai باستخدام مفتاحك. النموذج:</string>
     <!-- origin: WriterActivity.java:362 -->
     <string name="nk_writeractivity_doimprove_1">الاتصال الخارجي مغلق — فعّله من إعدادات المساعد أدناه. المساعد يشتغل محلياً بلا إنترنت</string>
     <!-- origin: PerfActivity.java:36 -->
@@ -309,4 +309,44 @@
     <string name="nk_neokeyservice_translate_denied">الترجمة الخارجية مغلقة من إعدادات الاتصال (بوابة الأذونات)</string>
     <!-- origin: WriterActivity.java:556 -->
     <string name="nk_writeractivity_keyguard_fail">تعذر تجهيز التشفير الآمن — لم يُحفظ المفتاح</string>
+    <!-- origin: SetupActivity.java:2410 -->
+    <string name="nk_migration_setupactivity_2410">طبقة السحب للأعلى · الحرف البديل (عربي)</string>
+    <!-- origin: SetupActivity.java:2414 -->
+    <string name="nk_migration_setupactivity_2414">طبقة السحب للأعلى · الحرف البديل (إنجليزي)</string>
+    <!-- origin: SetupActivity.java:2416 -->
+    <string name="nk_migration_setupactivity_2416">طبقة السحب للأسفل · الفتحة (إنجليزي)</string>
+    <!-- origin: SetupActivity.java:2419 -->
+    <string name="nk_migration_setupactivity_2419">طبقة السحب لليمين · تكرار الحرف (عربي)</string>
+    <!-- origin: SetupActivity.java:2421 -->
+    <string name="nk_migration_setupactivity_2421">طبقة السحب لليسار · الحرف السابق (عربي)</string>
+    <!-- origin: SetupActivity.java:2423 -->
+    <string name="nk_migration_setupactivity_2423">طبقة السحب لليمين · تكرار الحرف (إنجليزي)</string>
+    <!-- origin: SetupActivity.java:2425 -->
+    <string name="nk_migration_setupactivity_2425">طبقة السحب لليسار · الحرف السابق (إنجليزي)</string>
+    <!-- origin: SetupActivity.java:2428 -->
+    <string name="nk_migration_setupactivity_2428">الأوامر السريعة · توسيع الاختصارات أثناء الكتابة</string>
+    <!-- origin: SetupActivity.java:3522 -->
+    <string name="nk_migration_setupactivity_3522">القائمة ممتلئة. احذف أمراً قبل إضافة أمر جديد</string>
+    <!-- origin: SetupActivity.java:3631 -->
+    <string name="nk_migration_setupactivity_3631">ملف الاختصارات نص مقروء وغير مشفر. اختر مكان الحفظ بعناية.</string>
+    <!-- origin: SetupActivity.java:3690 -->
+    <string name="nk_migration_setupactivity_3690">ملف الاختصارات غير صالح أو كبير جداً</string>
+    <!-- origin: WriterActivity.java:108 -->
+    <string name="nk_migration_writeractivity_108">املأ الحقول، راجع المسودة ثم انسخها إذا أردت. لا إرسال ولا إدراج تلقائي.</string>
+    <!-- origin: WriterActivity.java:595 -->
+    <string name="nk_migration_writeractivity_595">تغيّرت المسودة أو إعداداتها. راجعها وأعد المحاولة</string>
+    <!-- origin: PerfActivity.java:85 -->
+    <string name="nk_migration_perfactivity_85">مطفأة افتراضياً. لا تُحفظ الأعداد عند انتهاء تشغيل التطبيق، والتعطيل يصفرها. لا نصوص أو أسماء تطبيقات.</string>
+    <!-- origin: NeoKeyService.java:2234 -->
+    <string name="nk_migration_neokeyservice_2234">تعذّر التكرار: تغيّر النص أو موضعه</string>
+    <!-- origin: NeoKeyService.java:2511 -->
+    <string name="nk_migration_neokeyservice_2511">التقدير على أساس ٢٠٠ كلمة في الدقيقة.</string>
+    <!-- origin: NeoKeyService.java:2536 -->
+    <string name="nk_migration_neokeyservice_2536">الكلمات التي لها أكثر من قراءة تبقى كما كتبتها.</string>
+    <!-- origin: NeoKeyService.java:2638 -->
+    <string name="nk_migration_neokeyservice_2638">تعذّر التطبيق: تغيّر النص أو موضعه</string>
+    <!-- origin: NeoKeyService.java:3056 -->
+    <string name="nk_migration_neokeyservice_3056">حدد نصًا مختلطًا في سطر واحد أو رقمًا قصيرًا بفاصل</string>
+    <!-- origin: NeoKeyService.java:3946 -->
+    <string name="nk_migration_neokeyservice_3946">تغيّرت المثبّتات. راجع القائمة وحاول مرة أخرى</string>
 </resources>

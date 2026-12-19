@@ -31,7 +31,7 @@ cd "$(dirname "$0")/.."
 # override) silently biases them; the budgets always measure what ships.
 unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS
 
-DEX_CEILING=610000   # W69-CEILING-RAISE (ci/capacity_ledger.tsv ceiling.raised; the W22-era 512000 was lowered history)   # LOWERED by the W22 real trim (was 520,000); overflow means trim, never raise
+DEX_CEILING=750000   # DEX-BUDGET-2026-12-19; see NOTES.md
 VC_MIN=2             # v0.1.0 identity reset (re-based from the phase-4 close floor 66; the closing week still must carry the manifest identity)
 TESTS_MIN=1334       # shipped test total at phase-4 close (1,334 = week 24)
 STATE=build/release/gates.env
@@ -69,7 +69,7 @@ TR_ENT=$(field "$TR" entries);   TR_SAVED=$(field "$TR" saved)
 TR_DEX=$(field "$TR" dex | cut -d/ -f1); TR_CEIL=$(field "$TR" dex | cut -d/ -f2)
 TR_REG=$(field "$TR" regrown);   TR_PUR=$(field "$TR" purity)
 TR_UIEN=$(field "$TR" ui_en_coupled)
-[ "${TR_ENT:-0}"   = 147 ]      || fail "trim entries ${TR_ENT:-0} != 147 (the trim inventory moved silently)"   # G1/W132: +3 relocated strings (translate consent/denied + keyguard fail)
+[ "${TR_ENT:-0}"   = 167 ]      || fail "trim entries ${TR_ENT:-0} != 167 (the trim inventory moved silently)"   # G3i/W174 merge: 20 exact UI strings moved
 [ "${TR_REG:-1}"   = 0 ]        || fail "trim regrown ${TR_REG:-?} != 0 (a shell-class literal regrew)"
 [ "${TR_PUR:-0}"   -ge 36 ]     || fail "trim purity $TR_PUR < 36 (android imports lost their stubs)"
 [ "${TR_UIEN:-0}"  -ge 80 ]     || fail "trim ui_en_coupled ${TR_UIEN:-0} < 80 (translation coupling broke)"

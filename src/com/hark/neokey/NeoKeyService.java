@@ -54,7 +54,10 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     private List<ClipItem> clipList = new ArrayList<>();
     private ClipStore clipStore;
     private volatile java.util.Map<String, Long> clipSc = java.util.Collections.emptyMap();   // W48: token → clip id
-    private int clipTab = 0, clipPins = 0, clipSearchSeq = 0, clipSearchHits = -1;
+    private int clipTab = 0, clipPins = 0, clipSearchHits = -1;
+    private long clipLoadSeq;
+    private volatile long clipSearchSeq; // clipboard worker checks whether queued count work is still wanted
+    private Runnable clipSearchTask;
     private String clipQuery;
     private boolean clipSearch, clipMore;
     private long clipCat = 0;
@@ -89,7 +92,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     }
     /** W61: قياس القبول المحلي — المصدر المعلَم وقت الضغط فقط، والتخفي لا يسجل. */
     private void recordAccept(String source) {
-        if (incognito) return;
+        if (incognito || !editorPrivacy.allowsLearning()) return;
         stripAccept().accept(source);
     }
     /** W61: عدّادات القبول — تحميل خفيف عند أول حاجة (فارغ آمن). */
@@ -135,7 +138,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     private static final String W60_SOURCE_MSG =
             "المصدر: طبقة التكرار الشخصية — تعلّم الكيبورد هذه الكلمة من كتابتك، محلياً في جهازك فقط، وتُمسح من زر واحد (مسح التنبؤ الشخصي) في أداة الحافظة.";
     private volatile Predictor predictor;   // A2 neural next-word model (async load, fail-open)
-    private boolean suggest = true, dblSpace = true, sensitive, selecting, pickedSuggestion;
+    private boolean suggest = true, dblSpace = true, selecting, pickedSuggestion;
+    private boolean sensitive() { return editorPrivacy.protectsText(); }
+    private boolean allowsAutomaticHistory() { return !incognito && editorPrivacy.allowsAutomaticHistory(); }
     /** W56: the long-press family tree owns the strip until the next tap or key
      *  (any strip rebuild clears it — the tree is an idle-state view, never a mode). */
     private boolean familyTree;
@@ -149,7 +154,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     private static final String QURANM = "📖 ";   // W115: «مدقق الآيات» chip mark
     private volatile Dialect.Quran quran;
     private boolean quranLoading;
-    private String[] quranHit;   // {exact, fixed, label, chars}
+    private String[] quranHit;   // {exact, fixed, label, exact editor suffix, displayed chip}
+    private ClipboardEditor.Ticket<InputConnection> quranEditor;
+    private ClipboardEditor.Ticket<InputConnection> swapEditor, guardEditor, ibanEditor, toneEditor;
     private static final String DRAFTM = "📝 ";   // W114: «المسودة الخالدة» chip mark
     private String draftText, draftPkg;
     private long draftAt;
@@ -165,7 +172,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     private long lastKeyAt;
     private int rhythmDirty;
     private static final String TONE = "🪞 ";   // W109: «مرآة النبرة» chip mark (tap swaps in the warmer message)
-    private String toneTo;
+    private String toneFrom, toneTo;
     private static final String PROMISE = "🤝 ";   // W108: «ذاكرة الوعد» chip mark (tap opens a prefilled calendar event)
     private String[] promiseWhen;
     private String promiseText;
@@ -176,6 +183,8 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     private static final String CMP = "✍ ", AZ = "⇄ ";   // W98: completion / Arabizi chip marks (both replace)
     private java.util.Map<String, String> prov, soft, occ, cmp, azd, emj;   // W95–W99: loaded once
     private String softFrom;   // W96: the word the gentle chip replaces   // W94: the dialect the last «محوّل اللهجات» tap produced   // W91: the dialect the open voice session listens for
+    private String rewriteChip;
+    private ClipboardEditor.Ticket<InputConnection> rewriteEditor;
     private Bitmap photo;
     private long photoStamp = -1;
     private Bitmap avatarBmp;
@@ -187,6 +196,12 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     private boolean noCorrectLoaded;
     /** Corrections applied in the current field — the «ماذا كتبت فعلاً مقابل ما سيُرسل» feed (item B, week 2). */
     private final java.util.ArrayList<SendPreview.Edit> sentEdits = new java.util.ArrayList<>();
+
+    // W131 «كررها»: consecutive identical-grapheme commits raise a non-blocking total-count bar.
+    private ToolTarget repeatTarget;
+    private String repTicketUnit;
+    private boolean repSep;            // W134: the session's separator choice (off = joined)
+    private int repPendingTotal;       // W134: the total awaiting confirm (0 = still choosing)
     private int kbLayout;
     private boolean suggRow = true;
     private int decor = Decor.OFF;
@@ -197,17 +212,23 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     private List<String> glideAlts;
     private TextToSpeech tts;
     private boolean incognito;
+    private EditorPrivacy editorPrivacy = EditorPrivacy.NO_EDITOR;
     private int fieldKind;  // 1 email, 2 url
     private static final List<String> EMAIL_CHIPS = Arrays.asList("@gmail.com", "@hotmail.com", "@outlook.com", "@icloud.com", ".com", ".sa");
     private static final List<String> URL_CHIPS = Arrays.asList("https://", "www.", ".com", ".sa", ".net", "/");
     private String freshClip, clipChip, undoBefore, undoAfter, lastCaptured;
+    private ClipboardEditor.Ticket<InputConnection> toolUndoEditor;
     private long freshTime;
+    private final ClipboardEditor<InputConnection> clipboardEditor = new ClipboardEditor<>();
+    private final EditorPrivacy.ClipboardReplay clipboardReplay = new EditorPrivacy.ClipboardReplay();
     private boolean ttsReady;
     private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private final ClipboardManager.OnPrimaryClipChangedListener clipListener =
             new ClipboardManager.OnPrimaryClipChangedListener() {
-                @Override public void onPrimaryClipChanged() { captureClip(); }
+                @Override public void onPrimaryClipChanged() {
+                    if (clipboardReplay.onChange(allowsAutomaticHistory())) captureClip();
+                }
             };
 
     @Override
@@ -332,6 +353,14 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onDestroy() {
+        clearLocalAssist();
+        ++clipLoadSeq;
+        endClipSearch();
+        clearToolUndo();
+        dismissDirectionPreview();
+        dismissSendPreview();
+        dismissRepeat();
+        clipboardEditor.finish();
         if (cm != null) cm.removePrimaryClipChangedListener(clipListener);
         flushStats();
         stopVoice();
@@ -391,9 +420,53 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onStartInput(EditorInfo info, boolean restarting) {
+        clearLocalAssist();
+        endClipSearch();
+        clearClipEditorFilter();
+        stopVoice();
+        clearToolUndo();
+        dismissDirectionPreview();
+        dismissSendPreview();
+        dismissRepeat();
+        clipboardEditor.finish();
         super.onStartInput(info, restarting);
+        updateEditorPrivacy(info);
         String pkg = info == null ? null : info.packageName;
         if (pkg != null && !Dialect.bankApp(pkg) && !pkg.equals(getPackageName())) bankSeen = null;
+    }
+
+    private void updateEditorPrivacy(EditorInfo info) {
+        editorPrivacy = info == null ? EditorPrivacy.NO_EDITOR
+                : EditorPrivacy.forInput(info.inputType, info.imeOptions);
+        if (!editorPrivacy.allowsLearning()) {
+            lastWord = null;
+            lastKeyAt = 0;
+        }
+        if (!editorPrivacy.allowsAutomaticHistory()) {
+            if (editorPrivacy != EditorPrivacy.NO_EDITOR) clipboardReplay.suppress();
+            freshClip = clipChip = prevClipVal = swapOrig = swapNew = null;
+            swapEditor = guardEditor = ibanEditor = toneEditor = null;
+            toneFrom = toneTo = null;
+            draftArmed = false;
+        }
+        if (view != null && !editorPrivacy.allowsAutomaticHistory()) {
+            view.setSuggestions(Collections.<String>emptyList());
+        }
+    }
+
+    @Override
+    public void onFinishInput() {
+        clearLocalAssist();
+        endClipSearch();
+        clearClipEditorFilter();
+        stopVoice();
+        clearToolUndo();
+        dismissDirectionPreview();
+        dismissSendPreview();
+        dismissRepeat();
+        clipboardEditor.finish();
+        updateEditorPrivacy(null);
+        super.onFinishInput();
     }
 
     /** W126b: once per visit to a bank app, as soon as the keyboard opens in it. */
@@ -407,7 +480,15 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
+        clearLocalAssist();
+        stopVoice();
+        clearToolUndo();
+        dismissDirectionPreview();
+        dismissSendPreview();
+        dismissRepeat();
         super.onStartInputView(info, restarting);
+        clipboardEditor.start();
+        updateEditorPrivacy(info);
         bankCheck(info);
         if (!restarting) reloadClips();   // picks up edits / imports made in the app screens
         boolean wasEn = L.en;
@@ -415,7 +496,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         if (wasEn != L.en) setInputView(onCreateInputView());
         if (view != null && !restarting) view.collapseArrows();
         emojiSearch = false;
-        clipSearch = false;
+        endClipSearch();
         emojiQuery.setLength(0);
         if (view == null) return;
         Perf.session();
@@ -427,9 +508,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             dictAr = new Dictionary(this, "ar");
             dictEn = new Dictionary(this, "en");
         }
-        insertPendingDraft(info);
         incognito = sp.getBoolean("incognito", false);
         view.setIncognito(incognito);
+        if (incognito) clipboardReplay.suppress();
         // W59: التطبيق الحالي هو مفتاح الملف لكل تطبيق (فارغ إن لم يعلنه النظام).
         currentApp = info == null || info.packageName == null ? "" : info.packageName;
         // W60: يوم الطبقة الشخصية (حتمي — بلا ساعة داخل المحرك) + زر المسح
@@ -458,20 +539,14 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             draftAt = sp.getLong("draft_at", 0);
         }
         draftLive = false;
-        draftArmed = !restarting && draftText != null;
-        captureClip();
-        int cls = info.inputType & InputType.TYPE_MASK_CLASS;
-        int var = info.inputType & InputType.TYPE_MASK_VARIATION;
+        draftArmed = !restarting && allowsAutomaticHistory() && draftText != null;
+        if (clipboardReplay.mayReadOnOpen(allowsAutomaticHistory())) captureClip();
+        int type = info == null ? InputType.TYPE_NULL : info.inputType;
+        int cls = type & InputType.TYPE_MASK_CLASS;
+        int var = type & InputType.TYPE_MASK_VARIATION;
         fieldKind = cls != InputType.TYPE_CLASS_TEXT ? 0
                 : (var == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || var == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS) ? 1
                 : var == InputType.TYPE_TEXT_VARIATION_URI ? 2 : 0;
-        sensitive = cls == InputType.TYPE_CLASS_TEXT && (var == InputType.TYPE_TEXT_VARIATION_PASSWORD
-                || var == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                || var == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-                || var == InputType.TYPE_TEXT_VARIATION_URI
-                || var == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-                || var == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
-                || (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
         if (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
                 || cls == InputType.TYPE_CLASS_DATETIME) {
             mode = Theme.prefs(this).getBoolean("numpad", true) ? Layouts.NUM : Layouts.SYM;
@@ -483,15 +558,31 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         view.setSelecting(false);
         lastWord = null;
         corrApplied = null;
+        // Undo and key timing belong to the current editor, even in the same app.
+        glideWord = null;
+        glideAlts = null;
+        pickedSuggestion = false;
+        familyTree = false;
+        lastSpaceAt = 0;
+        lastShiftTap = 0;
         sentEdits.clear();
         applyLayout();
-        updateEnter(info);
+        applyGestureMap();
+        if (info != null) updateEnter(info);
+        insertPendingDraft(info);
         updateAutoCaps();
         updateSuggestions();
     }
 
     @Override
     public void onFinishInputView(boolean finishing) {
+        clearLocalAssist();
+        endClipSearch();
+        clearToolUndo();
+        dismissDirectionPreview();
+        dismissSendPreview();
+        dismissRepeat();
+        clipboardEditor.finish();
         super.onFinishInputView(finishing);
         stopVoice();
         flushStats();
@@ -513,6 +604,13 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onUpdateSelection(int os, int oe, int ns, int ne, int cs, int ce) {
+        if (os != ns || oe != ne) {
+            selectionRevision++;
+            clearLocalAssist();
+        }
+        dismissDirectionPreview();
+        dismissSendPreview();
+        if (repeatTarget != null && (ns != repeatTarget.start || ne != repeatTarget.end)) dismissRepeat();
         super.onUpdateSelection(os, oe, ns, ne, cs, ce);
         updateAutoCaps();
         updateSuggestions();
@@ -669,7 +767,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
      * (finishWord) لا هنا — قرار لكل جملة مكتوبة لا لكل ضغطة.
      */
     private String activeDialectId() {
-        if (!suggest || sensitive) return null;
+        if (!suggest || sensitive()) return null;
         if (SmartSwitch.OFF.equals(dialectMode) || SmartSwitch.MSA.equals(dialectMode)) return null;
         if (!SmartSwitch.AUTO.equals(dialectMode)) return SmartSwitch.dictFor(dialectMode);
         InputConnection ic = getCurrentInputConnection();
@@ -751,6 +849,8 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onEmojiSearch() {
+        // W129: one live search at a time — a shadowed clip session would resurface stale after this one ends.
+        endClipSearch();
         emojiSearch = true;
         emojiQuery.setLength(0);
         new Thread(new Runnable() { @Override public void run() { EmojiSearch.load(NeoKeyService.this); } }).start();
@@ -766,29 +866,30 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     private void updateSuggestions() {
         long n0 = System.nanoTime();
         updateSuggestions0();
-        if (suggest && !sensitive) Perf.record("sugg", (System.nanoTime() - n0) / 1e6);
+        if (suggest && !sensitive()) Perf.record("sugg", (System.nanoTime() - n0) / 1e6);
     }
 
     /** A draft reviewed in the writing assistant waits here until the user is back in a text field. */
     private void insertPendingDraft(EditorInfo info) {
+        if (!allowsAutomaticHistory() || info == null || getPackageName().equals(info.packageName)) return;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
         SharedPreferences p = Theme.prefs(this);
         String d = p.getString("w_insert", null);
         if (d == null) return;
-        if (info != null && getPackageName().equals(info.packageName)) return;
         long at = p.getLong("w_insert_at", 0);
-        p.edit().remove("w_insert").remove("w_insert_at").apply();
-        if (System.currentTimeMillis() - at > 180000) return;
-        InputConnection ic = getCurrentInputConnection();
-        if (ic != null) ic.commitText(d, 1);
+        if (System.currentTimeMillis() - at > 180000 || ic.commitText(d, 1)) {
+            p.edit().remove("w_insert").remove("w_insert_at").apply();
+        }
     }
 
     private void openWriter() {
         InputConnection ic = getCurrentInputConnection();
-        CharSequence sel = ic == null ? null : ic.getSelectedText(0);
+        CharSequence sel = ic == null || sensitive() ? null : ic.getSelectedText(0);
         Intent i = new Intent(this, WriterActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         i.putExtra(WriterActivity.EXTRA_FROM_KB, true);
-        if (sel != null && sel.length() > 0 && !sensitive) i.putExtra(WriterActivity.EXTRA_CTX, sel.toString());
+        if (sel != null && sel.length() > 0) i.putExtra(WriterActivity.EXTRA_CTX, sel.toString());
         requestHideSelf(0);
         startActivity(i);
     }
@@ -799,7 +900,17 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     }
 
     private void updateSuggestions0() {
+        localAssistOffer = null;
+        rewriteChip = null;
+        rewriteEditor = null;
+        quranHit = null;
+        quranEditor = null;
         if (view == null) return;
+        if (sensitive() && fieldKind == 0 && !emojiSearch && !clipSearch) {
+            view.setHasText(false);
+            view.setSuggestions(Collections.<String>emptyList());
+            return;
+        }
         InputConnection hic = getCurrentInputConnection();   // W116: breathing Enter only when there is text to send
         CharSequence hb = hic == null ? null : hic.getTextBeforeCursor(1, 0);
         view.setHasText(hb != null && hb.length() > 0);
@@ -827,12 +938,14 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         }
         // W111 «حارس الآيبان»: an IBAN at the cursor, any app, checked before the money moves.
         ibanHit = null;
-        if (!sensitive) {
+        ibanEditor = null;
+        if (!sensitive()) {
             InputConnection iic = getCurrentInputConnection();
             CharSequence ib = iic == null ? null : iic.getTextBeforeCursor(48, 0);
             String[] h = ib == null ? null : Dialect.iban(ib.toString());
             if (h != null) {
                 ibanHit = h;
+                ibanEditor = clipboardEditor.capture(iic);
                 List<String> il = new ArrayList<>();
                 il.add(IBANM + ("ok".equals(h[0]) ? "آيبان سليم ✓" + (h[3].isEmpty() ? "" : " · بنك " + h[3]) + " · رتّبه"
                         : "len".equals(h[0]) ? "الآيبان أطول من اللازم! راجعه" : "آيبان خطأ! رقم ناقص أو مقلوب"));
@@ -841,7 +954,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             }
         }
         // W113 «شاهد اللصق»: the clipboard was swapped — warn before the paste, offer the original after it.
-        if (swapNew != null) {
+        if (allowsAutomaticHistory() && swapNew != null) {
             long age = SystemClock.elapsedRealtime() - swapAt;
             InputConnection sic = getCurrentInputConnection();
             CharSequence sb = sic == null ? null : sic.getTextBeforeCursor(swapNew.length() + 2, 0);
@@ -849,6 +962,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             if (age > 600000 || (!pasted && age > 60000)) {
                 swapNew = null;
                 swapOrig = null;
+                swapEditor = null;
             } else {
                 List<String> sl = new ArrayList<>();
                 sl.add(SWAPM + (pasted ? getString(R.string.nk_service_swap_pasted) : getString(R.string.nk_service_swap_changed)));
@@ -857,8 +971,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             }
         }
         // W115 «مدقق الآيات»: a quoted verse is checked against the mushaf text before it goes out.
-        quranHit = null;
-        if (!sensitive) {
+        if (!sensitive()) {
             InputConnection qic = getCurrentInputConnection();
             CharSequence qb = qic == null ? null : qic.getTextBeforeCursor(1200, 0);
             String[] qq = qb == null ? null : Dialect.quranQuote(qb.toString());
@@ -879,15 +992,18 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                     if (h == null) {
                         if (qq[0].trim().split("\\s+").length >= 4) ql.add(QURANM + getString(R.string.nk_service_quran_chip));
                     } else {
-                        quranHit = new String[]{h[0], h[1], h[2], qq[1]};
-                        ql.add(QURANM + ("1".equals(h[0]) ? "✓ " + h[2] + " · أضف المرجع" : "فيها خطأ! صحّحها (" + h[2] + ")"));
+                        String chip = QURANM + ("1".equals(h[0]) ? "✓ " + h[2] + " · أضف المرجع" : "فيها خطأ! صحّحها (" + h[2] + ")");
+                        int length = Integer.parseInt(qq[1]);
+                        quranHit = new String[]{h[0], h[1], h[2], qb.subSequence(qb.length() - length, qb.length()).toString(), chip};
+                        quranEditor = clipboardEditor.capture(qic);
+                        ql.add(chip);
                     }
                     if (!ql.isEmpty()) { view.setSuggestions(ql); return; }
                 }
             }
         }
         // W114 «المسودة الخالدة»: keep a long text while it lives; an empty field in the same visit means it was sent.
-        if (!sensitive && !incognito && draftLoaded) {
+        if (allowsAutomaticHistory() && draftLoaded) {
             InputConnection dic = getCurrentInputConnection();
             CharSequence db = dic == null ? null : dic.getTextBeforeCursor(20000, 0);
             CharSequence da = dic == null ? null : dic.getTextAfterCursor(20000, 0);
@@ -915,7 +1031,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             }
         }
         // W112 «حارس الروابط»: a link at the cursor that imitates a bank, a service or a brand.
-        if (!sensitive) {
+        if (!sensitive()) {
             InputConnection lic = getCurrentInputConnection();
             CharSequence lb = lic == null ? null : lic.getTextBeforeCursor(120, 0);
             String[] lg = lb == null ? null : Dialect.linkGuard(lb.toString());
@@ -930,19 +1046,21 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         // W106 «حارس الاحتيال»: a bare OTP or a card number typed into a chat app — warned before
         // it is sent, whatever the layout (the number pad included); the tap deletes it.
         guardSpan = null;
-        if (!sensitive && Dialect.chatApp(currentApp)) {
+        guardEditor = null;
+        if (!sensitive() && Dialect.chatApp(currentApp)) {
             InputConnection gic = getCurrentInputConnection();
             CharSequence gb = gic == null ? null : gic.getTextBeforeCursor(64, 0);
             String[] g = gb == null ? null : Dialect.scamSpan(gb.toString());
             if (g != null) {
                 guardSpan = g[1];
+                guardEditor = clipboardEditor.capture(gic);
                 List<String> gl = new ArrayList<>();
                 gl.add(GUARD + ("card".equals(g[0]) ? "رقم بطاقة! لا ترسله لأحد · احذفه" : "لا ترسل رمز التحقق لأحد · احذفه"));
                 view.setSuggestions(gl);
                 return;
             }
         }
-        if (!suggest || sensitive || decor != Decor.OFF || mode == Layouts.SYM || mode == Layouts.SYM2 || mode == Layouts.NUM) {
+        if (!suggest || sensitive() || decor != Decor.OFF || mode == Layouts.SYM || mode == Layouts.SYM2 || mode == Layouts.NUM) {
             view.setSuggestions(Collections.<String>emptyList());
             return;
         }
@@ -956,7 +1074,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             if (guest()) {   // W110: someone else's rhythm — no clipboard, a quiet ✋ marker instead
                 p.add(0, GUEST + "وضع الضيف");
                 while (p.size() > 3) p.remove(p.size() - 1);
-            } else if (freshClip != null && SystemClock.elapsedRealtime() - freshTime < 120000) {
+            } else if (allowsAutomaticHistory() && freshClip != null && SystemClock.elapsedRealtime() - freshTime < 120000) {
                 String one = freshClip.replace('\n', ' ').trim();
                 clipChip = KeyboardView.CLIP_MARK + (one.length() > 22 ? one.substring(0, 22) + "…" : one);
                 p.add(0, clipChip);
@@ -1001,9 +1119,10 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         else {
             // W48 clip shortcut: the typed token expands to its clip — the suggestion carries
             // the mark + token; the tap dispatches in onSuggestion
-            Long cid = guest() ? null : clipSc.get(w.toLowerCase());   // W110
+            String clipKey = w.toLowerCase(Locale.ROOT);
+            Long cid = !allowsAutomaticHistory() || guest() ? null : clipSc.get(clipKey);   // W110
             if (cid != null) {
-                String cs2 = KeyboardView.CLIP_SC_MARK + w.toLowerCase();
+                String cs2 = KeyboardView.CLIP_SC_MARK + clipKey;
                 if (!s.contains(cs2)) { s.add(0, cs2); while (s.size() > cap) s.remove(s.size() - 1); }
             }
         }
@@ -1018,7 +1137,115 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                 if (Character.isLetter(x.charAt(0))) s.set(i, Character.toUpperCase(x.charAt(0)) + x.substring(1));
             }
         }
+        addLocalAssist(s, cap, w);
         view.setSuggestions(s);
+    }
+
+    private static final String LOCAL_ASSIST_MARK = "✎ ";
+    private LocalAssistOffer localAssistOffer, localAssistPending;
+    private android.app.AlertDialog localAssistDialog;
+
+    private static final class LocalAssistOffer {
+        final ToolTarget target;
+        final String replacement, label;
+        final boolean arabic, correction;
+        final long revision;
+        LocalAssistOffer(ToolTarget target, String replacement, boolean arabic, boolean correction, long revision) {
+            this.target = target;
+            this.replacement = replacement;
+            this.label = LOCAL_ASSIST_MARK + replacement;
+            this.arabic = arabic;
+            this.correction = correction;
+            this.revision = revision;
+        }
+    }
+
+    private void clearLocalAssist() {
+        localAssistOffer = localAssistPending = null;
+        android.app.AlertDialog dialog = localAssistDialog;
+        localAssistDialog = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private boolean localAssistAllowed(boolean ar) {
+        return suggest && allowsAutomaticHistory() && !guest() && fieldKind == 0 && !selecting && !familyTree
+                && !clipSearch && !emojiSearch && decor == Decor.OFF && kbLayout != Layouts.L_GAME
+                && view != null && view.getPanel() == KeyboardView.PANEL_KEYS
+                && mode == (ar ? Layouts.AR : Layouts.EN)
+                && Theme.prefs(this).getBoolean(ar ? LocalSuggestionAssist.PREF_AR : LocalSuggestionAssist.PREF_EN, false);
+    }
+
+    private static boolean assistWordPart(int cp) {
+        int type = Character.getType(cp);
+        return Character.isLetterOrDigit(cp) || type == Character.NON_SPACING_MARK
+                || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK
+                || type == Character.FORMAT || cp == '\'' || cp == '\u2019' || cp == '_' || cp == '@' || cp == '/';
+    }
+
+    private boolean localAssistCurrent(LocalAssistOffer offer) {
+        if (offer == null || offer.revision != selectionRevision || !localAssistAllowed(offer.arabic)) return false;
+        InputConnection ic = resolveToolTarget(offer.target);
+        if (ic == null) return false;
+        int len = offer.target.source.length();
+        CharSequence before = ic.getTextBeforeCursor(len + 2, 0), after = ic.getTextAfterCursor(2, 0);
+        if (before == null || before.length() < len || after == null) return false;
+        int bounds = before.length() - len;
+        if ((bounds > 0 && assistWordPart(Character.codePointBefore(before, bounds)))
+                || (after.length() > 0 && assistWordPart(Character.codePointAt(after, 0)))) return false;
+        return offer.revision == selectionRevision && resolveToolTarget(offer.target) == ic;
+    }
+
+    private void addLocalAssist(List<String> strip, int cap, String typed) {
+        boolean ar = mode == Layouts.AR;
+        if (cap < 2 || localAssistPending != null || !localAssistAllowed(ar)) return;
+        LocalSuggestionAssist.Result candidate = LocalSuggestionAssist.suggest(typed, ar, ar, !ar,
+                editorPrivacy, incognito, false, ar ? dictAr : dictEn);
+        boolean correction = candidate.repeatedLetterCorrection != null;
+        String out = correction ? candidate.repeatedLetterCorrection
+                : candidate.completions.isEmpty() ? null : candidate.completions.get(0);
+        if (out == null) return;
+        ToolTarget target = captureToolTarget(getCurrentInputConnection(), typed, false);
+        if (target == null) return;
+        LocalAssistOffer next = new LocalAssistOffer(target, out, ar, correction, selectionRevision);
+        if (!localAssistCurrent(next)) return;
+        // A guarded candidate must not also be offered as a plain, immediate edit.
+        int same = -1;
+        for (int i = strip.size() - 1; i >= 0; i--) {
+            if (ar ? out.equals(strip.get(i)) : out.equalsIgnoreCase(strip.get(i))) {
+                strip.remove(i);
+                same = i;
+            }
+        }
+        if (same >= 0) strip.add(same, next.label);
+        else if (strip.size() >= cap) strip.set(cap - 1, next.label);
+        else strip.add(next.label);
+        localAssistOffer = next;
+    }
+
+    private void openLocalAssist(String label) {
+        LocalAssistOffer offer = localAssistOffer;
+        if (localAssistPending != null || offer == null || !offer.label.equals(label) || !localAssistCurrent(offer)) return;
+        localAssistOffer = null;
+        String title = offer.correction ? "حرف مكرر" : "إكمال الكلمة";
+        String message = L.t("قبل") + "\n" + offer.target.source + "\n\n" + L.t("بعد") + "\n" + offer.replacement;
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t(title)).setMessage(message)
+                .setPositiveButton(L.t("تطبيق"), (d, w) -> applyLocalAssist(offer))
+                .setNegativeButton(L.t("إلغاء"), null).create();
+        localAssistPending = offer;
+        localAssistDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (localAssistDialog == dialog) clearLocalAssist();
+        });
+        showToolDialog(dialog);
+        if (!dialog.isShowing()) clearLocalAssist();
+    }
+
+    private void applyLocalAssist(LocalAssistOffer offer) {
+        if (offer == null || localAssistPending != offer) return;
+        localAssistPending = null;
+        if (!localAssistCurrent(offer)) { toastL("تغيّر النص أو موضعه"); return; }
+        applyToolText(offer.target, offer.replacement);
     }
 
     /** Next-word predictions after "word ". */
@@ -1102,8 +1329,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             String sent = line.substring(Math.min(tb, line.length())).trim();
             String tn = Dialect.tone(sent);
             if (tn != null && line.endsWith(sent + " ")) {
-                softFrom = sent;
+                toneFrom = sent;
                 toneTo = Dialect.warmer(sent);
+                toneEditor = clipboardEditor.capture(ic);
                 out.add(TONE + ("cold".equals(tn) ? "تنقرأ باردة · دفّيها" : "تنقرأ حادّة · ليّنها"));
                 return out;
             }
@@ -1114,7 +1342,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         String az = k < end ? Dialect.arabizi(b.subSequence(k, end).toString(), azd) : null;
         if (az != null) {
             softFrom = b.subSequence(k, end).toString();
-            out.add(AZ + az);
+            out.add(offerRewriteChip(ic, AZ + az));
             return out;
         }
         // W105: a typed date (25/12/2026 or ١٤٤٨/٧/٥) earns its other calendar (📅, tap inserts after it).
@@ -1135,7 +1363,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                     ? Dialect.amountWords(b.subSequence(r, i - 1).toString(), b.subSequence(i, end).toString()) : null;
             if (aw != null) {
                 softFrom = b.subSequence(r, end).toString();
-                out.add(SAR + aw);
+                out.add(offerRewriteChip(ic, SAR + aw));
                 return out;
             }
         }
@@ -1145,7 +1373,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         String nw = q < end && (q == 0 || !Character.isLetter(b.charAt(q - 1))) ? Dialect.numWords(b.subSequence(q, end).toString()) : null;
         if (nw != null) {
             softFrom = b.subSequence(q, end).toString();
-            out.add(NUM + nw);
+            out.add(offerRewriteChip(ic, NUM + nw));
             return out;
         }
         if (i == end) {
@@ -1212,7 +1440,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         if (sf != null) {
             softFrom = prev;
             while (out.size() > 1) out.remove(out.size() - 1);
-            out.add(0, sm + sf);
+            out.add(0, offerRewriteChip(ic, sm + sf));
             return out;
         }
         // W100: «اليوم» / «التاريخ» earns today's Hijri + Gregorian date (📅, tap inserts it).
@@ -1246,7 +1474,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     /** The user undid a correction: never correct this word again, and teach it to the dictionary. */
     private void rememberNoCorrect(String w) {
-        if (w == null || w.isEmpty() || sensitive || incognito) return;
+        if (w == null || w.isEmpty() || incognito || !editorPrivacy.allowsLearning()) return;
         // item B week 2: the exceptions list is a real data type — dedup by norm
         // spelling («مشكله» و«مشكلة» entry واحدة), cap 300 keeping the latest.
         java.util.List<String> l = Exceptions.add(new java.util.ArrayList<>(noCorrect), w);
@@ -1257,8 +1485,8 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     }
 
     private void finishWord(String w) {
-        if (w.isEmpty() || sensitive) return;
-        if (incognito) { lastWord = null; words++; return; }
+        if (w.isEmpty() || sensitive()) return;
+        if (incognito || !editorPrivacy.allowsLearning()) { lastWord = null; words++; return; }
         if (w.indexOf(' ') >= 0) { lastWord = null; words++; return; }
         if (!learnOn) { lastWord = w; words++; return; }
         Dictionary d = dictFor(w);
@@ -1298,7 +1526,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     @Override
     public void onSuggestion(String word) {
         InputConnection ic = getCurrentInputConnection();
-        if (ic == null) return;
+        if (ic == null || word == null || word.isEmpty()) return;
+        if (word.startsWith(LOCAL_ASSIST_MARK)) { openLocalAssist(word); return; }
+        if (sensitive() && fieldKind == 0 && !emojiSearch && !clipSearch) return;
         if (familyTree) {
             // W56: a tree chip tapped — ✕ exits back to the normal strip, a
             // family member commits through the ordinary suggestion path below.
@@ -1307,7 +1537,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             recordAccept(StripAccept.ROOT);   // W61: مصدر معلَم — عضو شجرة العائلة
         }
         if (clipSearch) {
-            if (word.startsWith("✕")) { clipSearch = false; view.showPanel(KeyboardView.PANEL_CLIP); updateSuggestions(); return; }
+            if (word.startsWith("✕")) { endClipSearch(); view.showPanel(KeyboardView.PANEL_CLIP); updateSuggestions(); return; }
             if (word.startsWith("🔎")) finishClipSearch();
             return;
         }
@@ -1317,6 +1547,17 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             exitEmojiSearch();
             return;
         }
+        if (word.startsWith(SOFT) || word.startsWith(CMP) || word.startsWith(AZ)
+                || word.startsWith(NUM) || word.startsWith(SAR)) {
+            applyRewriteSuggestion(ic, word);
+            return;
+        }
+        if (word.startsWith(QURANM)) {
+            applyVerseSuggestion(ic, word);
+            return;
+        }
+        // Any suggestion chip that reaches this point edits the editor text.
+        exitSelecting();
         if (fieldKind != 0 && (EMAIL_CHIPS.contains(word) || URL_CHIPS.contains(word))) {
             CharSequence b = ic.getTextBeforeCursor(1, 0);
             String w = word;
@@ -1324,6 +1565,8 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             ic.commitText(w, 1);
             return;
         }
+        if (!allowsAutomaticHistory() && (word.startsWith(DRAFTM) || word.startsWith(SWAPM)
+                || word.startsWith(KeyboardView.CLIP_SC_MARK) || word.equals(clipChip))) return;
         if (clipChip != null && word.equals(clipChip) && freshClip != null) {
             recordAccept(StripAccept.CLIP);   // W61: مصدر معلَم — رقاقة حافظة
             ic.commitText(freshClip, 1);
@@ -1333,14 +1576,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             return;
         }
         if (word.startsWith(KeyboardView.CLIP_SC_MARK)) {
-            // W48 clip-shortcut expansion: the typed token is replaced by the clip text
-            recordAccept(StripAccept.CLIP);   // W61: مصدر معلَم — اختصار حافظة
-            Long cid = clipSc.get(word.substring(1));
-            if (cid != null) {
-                String cur = currentWord();
-                if (!cur.isEmpty()) ic.deleteSurroundingText(cur.length(), 0);
-                onClipInsert(cid);
-            }
+            insertClipShortcut(ic, word.substring(KeyboardView.CLIP_SC_MARK.length()));
             return;
         }
         // W60/W61: the ★ badge is stripped before any dispatch — the tap
@@ -1353,32 +1589,6 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             stripAccept().feed(adaptEngine, word,
                     (int) (System.currentTimeMillis() / 86400000L));
         }
-        if ((word.startsWith(SOFT) || word.startsWith(CMP) || word.startsWith(AZ) || word.startsWith(NUM) || word.startsWith(SAR)) && softFrom != null) {
-            CharSequence b = ic.getTextBeforeCursor(softFrom.length() + 1, 0);
-            ic.beginBatchEdit();
-            if (b != null && b.toString().equals(softFrom + " ")) ic.deleteSurroundingText(b.length(), 0);
-            ic.commitText(word.substring(word.indexOf(' ') + 1) + " ", 1);   // W96/W98: the gentler phrase, whole phrase or Arabic spelling
-            ic.endBatchEdit();
-            softFrom = null;
-            return;
-        }
-        if (word.startsWith(QURANM)) {   // W115: the true wording between ﴿ ﴾ with its reference
-            String[] h = quranHit;
-            quranHit = null;
-            if (h == null) {
-                Toast.makeText(this, getString(R.string.nk_service_quran_toast), Toast.LENGTH_LONG).show();
-                return;
-            }
-            int cut = Integer.parseInt(h[3]);
-            CharSequence qb = ic.getTextBeforeCursor(cut, 0);
-            if (qb != null && qb.length() == cut) {
-                ic.beginBatchEdit();
-                ic.deleteSurroundingText(cut, 0);
-                ic.commitText(h[1], 1);
-                ic.endBatchEdit();
-            }
-            return;
-        }
         if (word.startsWith(DRAFTM)) {   // W114: the lost text, whole, back where it was
             if (draftText != null) {
                 ic.commitText(draftText, 1);
@@ -1387,22 +1597,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             return;
         }
         if (word.startsWith(SWAPM)) {   // W113: put back exactly what the user copied
-            String nw = swapNew, og = swapOrig;
-            CharSequence sb = nw == null ? null : ic.getTextBeforeCursor(nw.length() + 2, 0);
-            if (sb != null && og != null) {
-                String b = sb.toString();
-                int cut = b.lastIndexOf(nw);
-                if (cut >= 0 && b.substring(cut + nw.length()).trim().isEmpty()) {
-                    ic.beginBatchEdit();
-                    ic.deleteSurroundingText(b.length() - cut, 0);
-                    ic.commitText(og, 1);
-                    ic.endBatchEdit();
-                    swapNew = null;
-                    swapOrig = null;
-                    return;
-                }
-            }
-            Toast.makeText(this, getString(R.string.nk_service_swap_toast) + " " + og, Toast.LENGTH_LONG).show();
+            applySwapSuggestion(ic);
             return;
         }
         if (word.startsWith(LINKM)) {   // W112: a warning only — the text stays as typed
@@ -1410,19 +1605,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             return;
         }
         if (word.startsWith(IBANM)) {   // W111: a sound IBAN is laid out in fours; a broken one is only warned
-            String[] h = ibanHit;
-            ibanHit = null;
-            if (h != null && "ok".equals(h[0])) {
-                CharSequence ib = ic.getTextBeforeCursor(h[1].length(), 0);
-                if (ib != null && ib.toString().equals(h[1])) {
-                    ic.beginBatchEdit();
-                    ic.deleteSurroundingText(ib.length(), 0);
-                    ic.commitText(h[2] + " ", 1);
-                    ic.endBatchEdit();
-                }
-            } else {
-                Toast.makeText(this, getString(R.string.nk_service_iban_toast), Toast.LENGTH_LONG).show();
-            }
+            applyIbanSuggestion(ic);
             return;
         }
         if (word.startsWith(GUEST)) {   // W110: what guest mode is, and how it ends
@@ -1430,17 +1613,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             return;
         }
         if (word.startsWith(TONE)) {   // W109: the message itself, warmer
-            if (softFrom != null && toneTo != null) {
-                CharSequence tb = ic.getTextBeforeCursor(softFrom.length() + 1, 0);
-                ic.beginBatchEdit();
-                if (tb != null && tb.toString().equals(softFrom + " ")) {
-                    ic.deleteSurroundingText(tb.length(), 0);
-                    ic.commitText(toneTo + " ", 1);
-                }
-                ic.endBatchEdit();
-            }
-            softFrom = null;
-            toneTo = null;
+            applyToneSuggestion(ic);
             return;
         }
         if (word.startsWith(PROMISE)) {   // W108: the promise lands in the calendar, the user saves it there
@@ -1449,11 +1622,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         }
         if (word.startsWith(METER)) return;   // W107: the meter chip only informs
         if (word.startsWith(GUARD)) {   // W106: delete the code / card number before it is sent
-            if (guardSpan != null) {
-                CharSequence gb = ic.getTextBeforeCursor(guardSpan.length(), 0);
-                if (gb != null && gb.toString().equals(guardSpan)) ic.deleteSurroundingText(guardSpan.length(), 0);
-            }
-            guardSpan = null;
+            applyGuardSuggestion(ic);
             return;
         }
         if (word.startsWith(DATE)) {
@@ -1474,13 +1643,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             return;
         }
         if (glideWord != null && endsWithBefore(glideWord)) {
-            ic.deleteSurroundingText(glideWord.length(), 0);
-            String w2 = word + " ";
-            ic.commitText(w2, 1);
-            dictFor(word).learn(word);
-            glideAlts.remove(word);
-            glideAlts.add(0, glideWord.trim());
-            glideWord = w2;
+            applyGlideSuggestion(ic, word);
             return;
         }
         String cur = currentWord();
@@ -1506,6 +1669,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
      */
     @Override
     public void onSuggestionLong(String word) {
+        if (word != null && word.startsWith(LOCAL_ASSIST_MARK)) return;
         // W60: the ★ chip's long-press is the source dialog (شفافية المصدر —
         // the user sees WHY, and where the one-tap wipe lives) — the family
         // tree / reading picker never run for a personal chip.
@@ -1548,6 +1712,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     // ------------------------------------------------------------ clipboard
 
     private void captureClip() {
+        if (!allowsAutomaticHistory()) return;
         try {
             if (cm == null || !cm.hasPrimaryClip()) return;
             ClipData d = cm.getPrimaryClip();
@@ -1563,14 +1728,14 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                 swapOrig = prevClipVal.trim();
                 swapNew = s.trim();
                 swapAt = clipNow;
+                swapEditor = clipboardEditor.capture(getCurrentInputConnection());
             }
             prevClipVal = s;
             prevClipAt = clipNow;
-            boolean secret = sensitive || isSensitiveClip(d);
+            boolean secret = isSensitiveClip(d);
             if (secret && !Theme.prefs(this).getBoolean("clip_sensitive", false)) return;
             freshClip = s;
             freshTime = SystemClock.elapsedRealtime();
-            if (incognito) return;
             if (s.length() > ClipRepo.MAX_LEN) {
                 toastL(getString(R.string.nk_neokeyservice_captureclip_1));
                 return;
@@ -1682,7 +1847,17 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         }
     }
 
+    private static boolean spentClipboardRecord(ClipRepo repo, ClipItem item, long now) {
+        long age = now - item.created;
+        if (item.kind != 0 || !Dialect.otpSpent(item.preview, age, item.pinned || item.fav || item.title != null)) return false;
+        // A query snippet or a truncated list row can look like a code even
+        // when the stored note continues beyond it. Prove the deletion from
+        // the complete row in that case. The scheduled OTP wipe is separate.
+        return item.preview.length() == item.len || Dialect.otpSpent(repo.getText(item.id), age, false);
+    }
+
     void reloadClips() {
+        final long load = ++clipLoadSeq;
         final int tab = clipTab;
         final String q = clipQuery;
         final long cat = clipCat;
@@ -1697,7 +1872,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                 long now = System.currentTimeMillis();   // W124: spent one-time codes leave the history
                 for (java.util.Iterator<ClipItem> it = l.iterator(); it.hasNext(); ) {
                     ClipItem ci = it.next();
-                    if (ci.kind == 0 && Dialect.otpSpent(ci.preview, now - ci.created, ci.pinned || ci.fav || ci.title != null)) { r.delete(ci.id); it.remove(); }
+                    if (spentClipboardRecord(r, ci, now)) { r.delete(ci.id); it.remove(); }
                 }
                 pins[0] = r.pinCount();
                 cats.add(tab == ClipRepo.TAB_CATS ? r.categories() : new ArrayList<ClipRepo.Cat>());
@@ -1706,7 +1881,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             }
         }, new ClipStore.Done<List<ClipItem>>() {
             @Override public void done(List<ClipItem> l) {
-                if (l == null) return;
+                if (l == null || load != clipLoadSeq) return;
                 clipList = l;
                 clipPins = pins[0];
                 clipCats = cats.isEmpty() ? new ArrayList<ClipRepo.Cat>() : cats.get(0);
@@ -1721,22 +1896,28 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onText(String text) {
+        lastShiftTap = 0;
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         if (clipSearch) {
-            if (!(" ".equals(text) && clipBuf.length() == 0) && clipBuf.length() < 60) clipBuf.append(text);
+            if (!previewEditorAllowed()) { endClipSearch(); return; }
+            if (!(" ".equals(text) && clipBuf.length() == 0)) {
+                int end = Math.min(text.length(), 60 - clipBuf.length());
+                if (end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+                if (end > 0) clipBuf.append(text, 0, end);
+            }
             countClipSearch();
             return;
         }
         if (emojiSearch) {
-            if (!(" ".equals(text) && emojiQuery.length() == 0) && emojiQuery.length() < 30) emojiQuery.append(text.toLowerCase());
+            if (!(" ".equals(text) && emojiQuery.length() == 0) && emojiQuery.length() < 30) emojiQuery.append(text.toLowerCase(java.util.Locale.ROOT));
             updateSuggestions();
             return;
         }
         if (mode == Layouts.EN && shift != KeyboardView.SHIFT_OFF
-                && view.getPanel() == KeyboardView.PANEL_KEYS) text = text.toUpperCase();
+                && view.getPanel() == KeyboardView.PANEL_KEYS) text = text.toUpperCase(Locale.ROOT);
         // W110 «بصمة الكتابة»: only the gap between keys is measured — never which key, never in a sensitive field.
-        if (!sensitive && text.length() == 1) {
+        if (!incognito && editorPrivacy.allowsLearning() && text.length() == 1) {
             long now = SystemClock.elapsedRealtime();
             if (rhythm == null) rhythm = Dialect.Rhythm.load(Theme.prefs(this).getString("rhythm", ""));
             if (lastKeyAt != 0 && Theme.prefs(this).getBoolean("rhythm_guard", true)) {
@@ -1752,7 +1933,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
         // item B week 2: الفاصلة المنقوطة والأرقام العربية — the layout/script
         // mismatch classes. NEVER in sensitive fields: what you type is what is sent.
-        if (!sensitive && text.length() == 1 && Theme.prefs(this).getBoolean("ar_punct", true)) {
+        if (!sensitive() && text.length() == 1 && Theme.prefs(this).getBoolean("ar_punct", true)) {
             char ch = text.charAt(0);
             String p = Correction2.punctFor(text, arabic);
             if (p != null) text = p;
@@ -1770,13 +1951,13 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         corrApplied = null;
         glideWord = null;
 
-        if (decor != Decor.OFF && text.length() == 1 && !isSpace) text = Decor.apply(text, decor);
+        if (!sensitive() && decor != Decor.OFF && text.length() == 1 && !isSpace) text = Decor.apply(text, decor);
 
         // finishing a word: autocorrect (optional) then learn it
-        if (isSpace || isPunct) {
+        if (!sensitive() && (isSpace || isPunct)) {
             String w = currentWord();
             // item B week 2: الحقول الحرجة — the no-silent-correction policy as code.
-            if (!w.isEmpty() && Correction2.silentCorrectionAllowed(sensitive, autocorrect)
+            if (!w.isEmpty() && Correction2.silentCorrectionAllowed(sensitive(), autocorrect)
                     && decor == Decor.OFF && !pickedSuggestion
                     && !Exceptions.shouldSkip(w, noCorrect)) {
                 String c = ArabicFixes.fix(w);
@@ -1810,7 +1991,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         }
 
         // smart punctuation after a picked suggestion: "word ." -> "word."
-        if (isPunct && pickedSuggestion) {
+        if (!sensitive() && isPunct && pickedSuggestion) {
             CharSequence b = ic.getTextBeforeCursor(1, 0);
             if (b != null && b.length() == 1 && b.charAt(0) == ' ') {
                 ic.deleteSurroundingText(1, 0);
@@ -1819,7 +2000,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         }
 
         // double space -> period
-        if (isSpace && dblSpace && SystemClock.uptimeMillis() - lastSpaceAt < 450) {
+        if (!sensitive() && isSpace && dblSpace && SystemClock.uptimeMillis() - lastSpaceAt < 450) {
             CharSequence b = ic.getTextBeforeCursor(2, 0);
             if (b != null && b.length() == 2 && b.charAt(1) == ' ' && Character.isLetterOrDigit(b.charAt(0))) {
                 ic.deleteSurroundingText(1, 0);
@@ -1832,7 +2013,12 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             lastSpaceAt = isSpace ? SystemClock.uptimeMillis() : 0;
         }
 
-        ic.commitText(text, 1);
+        exitSelecting();
+        boolean acceptedText = ic.commitText(text, 1);
+        if (acceptedText) {
+            trackRepeat(ic, text);
+            if (" ".equals(text)) maybeOfferCommand(ic);
+        } else dismissRepeat();   // W137: a typed trigger word offers its expansion — preview-first, never silent
         if (corrApplied != null && !corrApplied.endsWith(text)) corrApplied = null;
         chars += text.length();
         pickedSuggestion = false;
@@ -1855,34 +2041,49 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     public void onEmoji(String emoji) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
-        ic.commitText(emoji, 1);
+        exitSelecting();
+        if (!ic.commitText(emoji, 1)) { dismissRepeat(); return; }
         chars++;
         recents.remove(emoji);
         recents.add(0, emoji);
         while (recents.size() > 36) recents.remove(recents.size() - 1);
         Theme.prefs(this).edit().putString("recent_emoji", TextUtils.join(" ", recents)).apply();
+        if (emojiSearch) exitEmojiSearch();   // W129: a grid pick mid-search ends the session, like a strip pick does
+        trackRepeat(ic, emoji);
     }
 
     @Override
     public void onDelete() {
+        lastShiftTap = 0;
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         if (clipSearch) {
-            if (clipBuf.length() > 0) { clipBuf.setLength(clipBuf.length() - 1); countClipSearch(); }
-            else { clipSearch = false; view.showPanel(KeyboardView.PANEL_CLIP); updateSuggestions(); }
+            if (clipBuf.length() > 0) { clipBuf.setLength(clipBuf.offsetByCodePoints(clipBuf.length(), -1)); countClipSearch(); }
+            else { endClipSearch(); view.showPanel(KeyboardView.PANEL_CLIP); updateSuggestions(); }
             return;
         }
         if (emojiSearch) {
-            if (emojiQuery.length() > 0) { emojiQuery.setLength(emojiQuery.length() - 1); updateSuggestions(); }
+            if (emojiQuery.length() > 0) { emojiQuery.setLength(emojiQuery.offsetByCodePoints(emojiQuery.length(), -1)); updateSuggestions(); }
             else exitEmojiSearch();
             return;
         }
+        dismissRepeat();
         pickedSuggestion = false;
+        CharSequence sel = ic.getSelectedText(0);
+        if (!TextUtils.isEmpty(sel)) {
+            // Selection takes precedence over the glide and autocorrect shortcuts.
+            glideWord = null;
+            glideAlts = null;
+            corrApplied = null;
+            if (ic.commitText("", 1)) exitSelecting();
+            updateAutoCaps();
+            return;
+        }
         if (glideWord != null) {
             String g = glideWord;
             glideWord = null;
             if (endsWithBefore(g)) {
-                ic.deleteSurroundingText(g.length(), 0);
+                if (ic.deleteSurroundingText(g.length(), 0)) exitSelecting();
                 updateAutoCaps();
                 return;
             }
@@ -1892,8 +2093,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             String undo = corrApplied;
             corrApplied = null;
             if (b != null && b.toString().equals(undo)) {
-                ic.deleteSurroundingText(undo.length(), 0);
-                ic.commitText(corrOriginal, 1);
+                if (!ic.deleteSurroundingText(undo.length(), 0)) return;
+                exitSelecting();
+                if (!ic.commitText(corrOriginal, 1)) return;
                 rememberNoCorrect(corrOriginal);
                 for (int i = sentEdits.size() - 1; i >= 0; i--)
                     if (sentEdits.get(i).typed.equals(corrOriginal)) { sentEdits.remove(i); break; }
@@ -1901,36 +2103,33 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                 return;
             }
         }
-        CharSequence sel = ic.getSelectedText(0);
-        if (!TextUtils.isEmpty(sel)) {
-            ic.commitText("", 1);
+        CharSequence before = ic.getTextBeforeCursor(32, 0);
+        if (TextUtils.isEmpty(before)) {
+            exitSelecting();
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
         } else {
-            CharSequence before = ic.getTextBeforeCursor(32, 0);
-            if (TextUtils.isEmpty(before)) {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+            String t = before.toString();
+            int start;
+            if (android.os.Build.VERSION.SDK_INT >= 24) {
+                android.icu.text.BreakIterator bi = android.icu.text.BreakIterator.getCharacterInstance();
+                bi.setText(t);
+                start = bi.preceding(t.length());
+                if (start == android.icu.text.BreakIterator.DONE) start = -1;
             } else {
-                String t = before.toString();
-                int start;
-                if (android.os.Build.VERSION.SDK_INT >= 24) {
-                    android.icu.text.BreakIterator bi = android.icu.text.BreakIterator.getCharacterInstance();
-                    bi.setText(t);
-                    start = bi.preceding(t.length());
-                    if (start == android.icu.text.BreakIterator.DONE) start = -1;
-                } else {
-                    java.text.BreakIterator bi = java.text.BreakIterator.getCharacterInstance();
-                    bi.setText(t);
-                    start = bi.preceding(t.length());
-                    if (start == java.text.BreakIterator.DONE) start = -1;
-                }
-                int n = start < 0 ? 1 : t.length() - start;
-                ic.deleteSurroundingText(Math.max(1, n), 0);
+                java.text.BreakIterator bi = java.text.BreakIterator.getCharacterInstance();
+                bi.setText(t);
+                start = bi.preceding(t.length());
+                if (start == java.text.BreakIterator.DONE) start = -1;
             }
+            int n = start < 0 ? 1 : t.length() - start;
+            if (ic.deleteSurroundingText(Math.max(1, n), 0)) exitSelecting();
         }
         updateAutoCaps();
     }
 
     @Override
     public void onEnter() {
+        lastShiftTap = 0;
         InputConnection ic = getCurrentInputConnection();
         EditorInfo info = getCurrentInputEditorInfo();
         if (ic == null) return;
@@ -1941,7 +2140,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             exitEmojiSearch();
             return;
         }
-        finishWord(currentWord());
+        if (!sensitive()) finishWord(currentWord());
         lastWord = null;
         corrApplied = null;
         int action = info == null ? 0 : info.imeOptions & EditorInfo.IME_MASK_ACTION;
@@ -1949,7 +2148,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         // item B week 2: «ماذا كتبت فعلاً مقابل ما سيُرسل» — the small window before
         // the send action when corrections are pending. Sensitive fields never get
         // here with pending edits (the engine is never consulted there).
-        if (SendPreview.shouldShow(sentEdits, sensitive)) {
+        if (SendPreview.shouldShow(sentEdits, sensitive())) {
             showSendPreview(action, noAction);
             return;
         }
@@ -1966,32 +2165,595 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     }
 
     /** «ماذا كتبت فعلاً مقابل ما سيُرسل» — the small window (item B, week 2). */
+    private android.app.AlertDialog sendPreview;
+    private long sendPreviewVersion;
+
+    private void dismissSendPreview() {
+        sendPreviewVersion++;
+        android.app.AlertDialog dialog = sendPreview;
+        sendPreview = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void dismissRepeat() {
+        repeatTarget = null;
+        repTicketUnit = null;
+        repPendingTotal = 0;
+        if (view != null) view.showRepeat(null, null);
+    }
+
+    /** Read only the bounded, accepted editor tail; do not hold a rolling copy of typed words. */
+    private void trackRepeat(InputConnection ic, String committed) {
+        if (repeatTarget != null) dismissRepeat();
+        if (!previewEditorAllowed() || view == null) return;
+        if (!" ".equals(committed) && !RepeatOffer.isUnit(committed)) return;
+        boolean word = " ".equals(committed);
+        int window = word ? RepeatOffer.MAX_TAIL : committed.length() * (RepeatOffer.TRIGGER + 1);
+        CharSequence tail = ic.getTextBeforeCursor(window, 0);
+        String unit = RepeatOffer.offerUnit(tail, committed, true);
+        if (unit == null) return;
+        int[] position = toolSelection(ic);
+        if (position == null || position[0] != position[1]
+                || (word && tail.length() != position[0] && tail.length() == unit.length() * RepeatOffer.TRIGGER)) return;
+        StringBuilder run = new StringBuilder(unit.length() * RepeatOffer.TRIGGER);
+        for (int i = 0; i < RepeatOffer.TRIGGER; i++) run.append(unit);
+        ToolTarget target = captureToolTarget(ic, run.toString(), false);
+        if (target == null || target.end != position[1]) return;
+        repeatTarget = target;
+        repTicketUnit = unit;
+        offerRepeat();
+    }
+
+    private void offerRepeat() {
+        String unit = repTicketUnit;
+        if (view == null || unit == null || repeatTarget == null || resolveToolTarget(repeatTarget) == null) {
+            dismissRepeat();
+            return;
+        }
+        repPendingTotal = 0;
+        boolean sepToggle = !unit.endsWith(" ");
+        String[] labels = new String[RepeatOffer.TOTALS.length + (sepToggle ? 1 : 0)];
+        int[] totals = new int[labels.length];
+        for (int i = 0; i < RepeatOffer.TOTALS.length; i++) {
+            labels[i] = unit + (repSep && sepToggle ? " ␣ " : " ") + "× " + RepeatOffer.TOTALS[i];
+            totals[i] = RepeatOffer.TOTALS[i];
+        }
+        if (sepToggle) {
+            labels[RepeatOffer.TOTALS.length] = repSep ? "بدون فواصل" : "بمسافة";
+            totals[RepeatOffer.TOTALS.length] = -1;
+        }
+        view.showRepeat(labels, totals);
+    }
+
+    @Override
+    public void onRepeatPick(int total) {
+        if (total == 0) { dismissRepeat(); return; }
+        if (total == -2 || view == null || repeatTarget == null) return;
+        if (resolveToolTarget(repeatTarget) == null) {
+            dismissRepeat();
+            toastL(L.t(getString(R.string.nk_migration_neokeyservice_2234)));
+            return;
+        }
+        if (total == -1) {
+            if (!repTicketUnit.endsWith(" ")) { repSep = !repSep; offerRepeat(); }
+            return;
+        }
+        if (repPendingTotal > 0 && total == repPendingTotal) { confirmRepeat(); return; }
+        String preview = RepeatOffer.previewFor(repTicketUnit, RepeatOffer.TRIGGER, total,
+                repTicketUnit.endsWith(" ") ? "" : (repSep ? " " : ""));
+        if (preview == null) { toastL(L.t("الناتج أكبر من الحد الآمن")); dismissRepeat(); return; }
+        repPendingTotal = total;
+        view.showRepeat(new String[]{"✕ إلغاء", preview, "✓ أدخل"}, new int[]{0, -2, total});
+    }
+
+    private void confirmRepeat() {
+        ToolTarget target = repeatTarget;
+        String unit = repTicketUnit;
+        int total = repPendingTotal;
+        dismissRepeat();
+        if (target == null || unit == null) return;
+        InputConnection ic = resolveToolTarget(target);
+        String add = RepeatOffer.appendFor(unit, RepeatOffer.TRIGGER, total, unit.endsWith(" ") ? "" : (repSep ? " " : ""));
+        if (ic == null || add == null || !ic.finishComposingText() || resolveToolTarget(target) != ic) return;
+        if (!ic.commitText(add, 1)) return;
+        countProductivity(ProductivityCounters.Event.REPEAT_APPEND);
+        clearToolUndo();
+        if ((long) target.end + add.length() <= Integer.MAX_VALUE
+                && clipboardEditor.resolve(target.ticket, getCurrentInputConnection()) == ic) {
+            toolUndoEditor = target.ticket;
+            undoBefore = "";
+            undoAfter = add;
+            undoToolPosition = target.end + add.length();
+        }
+    }
+
+    /** W133 «طبقات الكتابة»: a classified single-key layer swipe commits its action through the ordinary typing path. */
+    @Override
+    public void onLayerSwipe(String keyText, String[] alts, String act) {
+        if (getCurrentInputConnection() == null || !previewEditorAllowed()) return;
+        if (GestureClass.ACT_ALT.equals(act)) {
+            String alt = alts != null && alts.length > 0 && alts[0] != null && !alts[0].isEmpty() ? alts[0] : null;
+            onText(alt != null ? alt : keyText);   // no alt defined: the swipe types the key itself
+        } else if (GestureClass.ACT_MARK.equals(act)) {
+            onText("\u064E");   // W133: the Arabic down layer's default diacritic is fatha
+        } else if (GestureClass.ACT_REPEAT.equals(act)) {
+            onText(keyText);
+            onText(keyText);   // W135: the press itself plus its repeat, through the ordinary typing path
+        } else if (GestureClass.ACT_PREVIOUS.equals(act)) {
+            if (!previewEditorAllowed()) return;
+            CharSequence previous = getCurrentInputConnection().getTextBeforeCursor(2, 0);
+            int cp = previous == null || previous.length() == 0 ? -1 : Character.codePointBefore(previous, previous.length());
+            onText(Character.isLetter(cp) ? new String(Character.toChars(cp)) : keyText);
+        }
+    }
+
+    /** W133: the per-language layer map from prefs — each direction independently disable-able,
+     *  and the whole layer system is OFF in protected editors (recomputed on every field start). */
+    private GestureClass.Map gestureMapFor() {
+        if (sensitive() || !editorPrivacy.allowsAutomaticHistory()) return GestureClass.Map.disabled();
+        android.content.SharedPreferences sp = Theme.prefs(this);
+        if (arabic) {
+            return new GestureClass.Map(
+                    sp.getBoolean("gest_up_ar", false) ? GestureClass.ACT_ALT : null,
+                    sp.getBoolean("gest_down_ar", false) ? GestureClass.ACT_MARK : null,
+                    sp.getBoolean("gest_left_ar", false) ? GestureClass.ACT_PREVIOUS : null,
+                    sp.getBoolean("gest_right_ar", false) ? GestureClass.ACT_REPEAT : null);
+        }
+        return new GestureClass.Map(
+                sp.getBoolean("gest_up_en", false) ? GestureClass.ACT_ALT : null,
+                sp.getBoolean("gest_down_en", false) ? GestureClass.ACT_MARK : null,
+                sp.getBoolean("gest_left_en", false) ? GestureClass.ACT_PREVIOUS : null,
+                sp.getBoolean("gest_right_en", false) ? GestureClass.ACT_REPEAT : null);
+    }
+
+    /** W135: the customizable double-tap action for the active language — off unless the user picked one,
+     *  and off with the whole layer system in protected editors. */
+    private String doubleTapFor() {
+        if (sensitive() || !editorPrivacy.allowsAutomaticHistory()) return null;
+        android.content.SharedPreferences sp = Theme.prefs(this);
+        String v = sp.getString(arabic ? "gest_2tap_ar" : "gest_2tap_en", "");
+        if (GestureClass.ACT_REPEAT.equals(v) || GestureClass.ACT_PREVIOUS.equals(v)
+                || (arabic && GestureClass.ACT_MARK.equals(v)) || (!arabic && GestureClass.ACT_ALT.equals(v))) return v;
+        return null;
+    }
+
+    private void applyGestureMap() {
+        if (view != null) {
+            view.setGestureMap(gestureMapFor());
+            view.setDoubleTapAction(doubleTapFor());
+        }
+    }
+
+    // ---- W134 «القوائم والفواصل»: pick an op, preview it, apply reversibly (replaceText records the undo).
+
+    /** W137 «الأوامر السريعة»: after a space, a stored trigger word offers its expansion. The preview
+     *  dialog carries the strict apply guard — a user who kept typing simply gets a refusal. */
+    private void maybeOfferCommand(InputConnection ic) {
+        if (!previewEditorAllowed() || guest()) return;
+        android.content.SharedPreferences sp = Theme.prefs(this);
+        if (!sp.getBoolean("quickcmd", false)) return;
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (info == null || getPackageName().equals(info.packageName)) return;
+        CharSequence before = ic.getTextBeforeCursor(QuickCmd.MAX_TRIGGER + 2, 0);
+        String word = QuickCmd.wordBeforeSpace(before);
+        if (word == null) return;
+        String out = QuickCmd.find(sp.getString("quickcmds", ""), word);
+        if (out == null) return;
+        ToolTarget target = captureToolTarget(ic, word + " ", false);
+        if (target != null) showCommandPreview(target, word, out, true);
+    }
+
+    /** W137: the command center — add, insert (preview-first), or delete personal commands. */
+    private void showCmdCenter(ToolTarget target) {
+        if (guest() || resolveToolTarget(target) == null) return;
+        final android.content.SharedPreferences sp = Theme.prefs(this);
+        final java.util.List<String[]> cmds = QuickCmd.list(sp.getString("quickcmds", ""));
+        String[] items = new String[cmds.size() + 2];
+        items[0] = "➕ أمر جديد";
+        items[1] = cmds.isEmpty() ? "— لا أوامر محفوظة —" : "➖ حذف أمر";
+        for (int i = 0; i < cmds.size(); i++) items[i + 2] = cmds.get(i)[0] + "  ←  " + cmds.get(i)[1];
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("الأوامر السريعة"))
+                .setItems(items, (d, which) -> {
+                    if (guest() || resolveToolTarget(target) == null) return;
+                    if (which == 0) openCommandSettings();
+                    else if (which == 1) { if (!cmds.isEmpty()) showCmdDelete(target); }
+                    else {
+                        String[] c = cmds.get(which - 2);
+                        showCommandPreview(target, c[0], c[1], false);
+                    }
+                })
+                .create());
+    }
+
+    private boolean commandStillCurrent(ToolTarget target, String key, String expansion, boolean automatic) {
+        if (guest() || resolveToolTarget(target) == null) return false;
+        android.content.SharedPreferences sp = Theme.prefs(this);
+        return (!automatic || sp.getBoolean("quickcmd", false))
+                && expansion.equals(QuickCmd.find(sp.getString("quickcmds", ""), key));
+    }
+
+    private void showCommandPreview(ToolTarget target, String key, String expansion, boolean automatic) {
+        if (!commandStillCurrent(target, key, expansion, automatic)) { toastL("تغيّر الأمر أو موضعه"); return; }
+        final String output = automatic ? expansion + " " : expansion;
+        String title = automatic ? L.t("أمر سريع") : L.t("أمر:") + " " + key;
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title).setMessage(output)
+                .setPositiveButton(L.t("تطبيق"), (dialog, which) -> {
+                    if (!commandStillCurrent(target, key, expansion, automatic)) { toastL("تغيّر الأمر أو موضعه"); return; }
+                    applyToolText(target, output);
+                }).setNegativeButton(L.t("إلغاء"), null).create());
+    }
+
+    private void openCommandSettings() {
+        Intent intent = new Intent(this, SetupActivity.class);
+        intent.putExtra(SetupActivity.EXTRA_COMMAND_EDITOR, true);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { startActivity(intent); }
+        catch (android.content.ActivityNotFoundException e) { toastL(L.t("تعذّر فتح الإعدادات")); }
+    }
+
+    /** W137: pick a command to delete. */
+    private void showCmdDelete(ToolTarget target) {
+        final android.content.SharedPreferences sp = Theme.prefs(this);
+        final java.util.List<String[]> cmds = QuickCmd.list(sp.getString("quickcmds", ""));
+        String[] items = new String[cmds.size()];
+        for (int i = 0; i < cmds.size(); i++) items[i] = cmds.get(i)[0] + "  ←  " + cmds.get(i)[1];
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("حذف أمر"))
+                .setItems(items, (d, which) -> {
+                    if (guest() || resolveToolTarget(target) == null) return;
+                    String[] reviewed = cmds.get(which);
+                    String remaining = QuickCmd.removeReviewed(sp.getString("quickcmds", ""), reviewed[0], reviewed[1]);
+                    if (remaining == null) { toastL("تغيّر الأمر أو موضعه"); return; }
+                    sp.edit().putString("quickcmds", remaining).apply();
+                    Toast.makeText(this, L.t("حُذف الأمر"), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(L.t("إلغاء"), null)
+                .create());
+    }
+
+    /** W136 «تكرار المحدد»: repeat the selected text N times in all — preview-first, reversible via tool-undo. */
+    private void showRepeatChoice(ToolTarget target) {
+        String src = target.source;
+        final String[] labels = {"مرتين", "٣ مرات", "٥ مرات", "٣ مرات بمسافات", "٥ مرات بمسافات"};
+        final int[] counts = {2, 3, 5, 3, 5};
+        final boolean[] spaced = {false, false, false, true, true};
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("تكرار المحدد"))
+                .setItems(labels, (d, which) -> {
+                    String sep = spaced[which] ? " " : "";
+                    StringBuilder b = new StringBuilder(src.length() * counts[which] + 8);
+                    for (int i = 0; i < counts[which]; i++) { if (i > 0) b.append(sep); b.append(src); }
+                    String out = b.toString();
+                    if (out.length() > RepeatOffer.MAX_APPEND_CHARS) {
+                        Toast.makeText(this, L.t("الناتج أكبر من الحد الآمن"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    showToolPreview(labels[which], target, out);
+                })
+                .create());
+    }
+
+    private void showPrecisionTools(ToolTarget target) {
+        String source = target.source;
+        java.util.List<PrecisionInput.Item> items = new java.util.ArrayList<>();
+        for (PrecisionInput.Item item : PrecisionInput.Item.values()) {
+            if (PrecisionInput.render(item, source) != null) items.add(item);
+        }
+        String[] labels = new String[items.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = L.t(items.get(i).label);
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("رموز وتنسيق"))
+                .setItems(labels, (dialog, which) -> {
+                    PrecisionInput.Item item = items.get(which);
+                    String result = PrecisionInput.render(item, target.source);
+                    if (result != null) showToolPreview(item.label, target, result);
+                }).setNegativeButton(L.t("إلغاء"), null).create());
+    }
+
+    private long selectionRevision;
+
+    private void showContextTools(ToolTarget target) {
+        java.util.List<ContextTools.Action> actions = ContextTools.suggest(target.source);
+        final long revision = selectionRevision;
+        final String tashkeel = selectionMarks(target, revision, false);
+        final String unmarked = selectionMarks(target, revision, true);
+        if (tashkeel != null) actions.add(ContextTools.Action.TASHKEEL);
+        if (unmarked != null) actions.add(ContextTools.Action.REMOVE_MARKS);
+        if (selectionStatistics(target, revision) != null) actions.add(ContextTools.Action.STATS);
+        if (actions.isEmpty()) { toastL(L.t("لا توجد أداة مناسبة لهذا التحديد")); return; }
+        String[] labels = new String[actions.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = L.t(contextToolLabel(actions.get(i)));
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("أدوات للنص المحدد"))
+                .setItems(labels, (dialog, which) -> {
+                    if (resolveToolTarget(target) == null) { toastL(L.t("تغيّر التحديد")); return; }
+                    ContextTools.Action action = actions.get(which);
+                    switch (action) {
+                        case LIST: showListChoice(target); break;
+                        case SEPARATORS: showSepChoice(target); break;
+                        case DIGITS: showToolPreview(contextToolLabel(action), target, TextTools.swapDigits(target.source)); break;
+                        case CASE: showToolPreview(contextToolLabel(action), target, TextTools.cycleCase(target.source)); break;
+                        case REPEAT: showRepeatChoice(target); break;
+                        case TASHKEEL: showSelectionMarks(target, revision, tashkeel, false); break;
+                        case REMOVE_MARKS: showSelectionMarks(target, revision, unmarked, true); break;
+                        case STATS: showSelectionStatistics(target, revision); break;
+                    }
+                }).setNegativeButton(L.t("إلغاء"), null).create());
+    }
+
+    private static String contextToolLabel(ContextTools.Action action) {
+        switch (action) {
+            case LIST: return "قوائم";
+            case SEPARATORS: return "فواصل";
+            case DIGITS: return "تبديل شكل الأرقام";
+            case CASE: return "حالة الأحرف";
+            case REPEAT: return "تكرار";
+            case TASHKEEL: return "تشكيل النص المحدد";
+            case REMOVE_MARKS: return "إزالة الحركات من النص المحدد";
+            case STATS: return "إحصاءات النص المحدد";
+            default: throw new AssertionError(action);
+        }
+    }
+
+    private SelectionStats selectionStatistics(ToolTarget target, long revision) {
+        if (revision != selectionRevision || guest() || !target.selected || resolveToolTarget(target) == null) return null;
+        return SelectionStats.count(target.source);
+    }
+
+    private void showSelectionStatistics(ToolTarget target, long revision) {
+        SelectionStats stats = selectionStatistics(target, revision);
+        if (stats == null) { toastL("تغيّر التحديد"); return; }
+        String text = L.t("عدد الكلمات") + ": " + stats.words + "\n"
+                + L.t("محارف Unicode مع المسافات والحركات") + ": " + stats.codePoints + "\n"
+                + L.t("وقت القراءة بالثواني (تقديري)") + ": " + stats.readingSeconds + "\n\n"
+                + L.t(getString(R.string.nk_migration_neokeyservice_2511));
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("معاينة الإحصاءات")).setMessage(text)
+                .setPositiveButton(L.t("إغلاق"), null).create());
+    }
+
+    private String selectionMarks(ToolTarget target, long revision, boolean remove) {
+        if (selectionRevision != revision || !target.selected || target.source.length() > TashkeelEngine.MAX_SELECTION
+                || (!remove && TashkeelEngine.mode != TashkeelEngine.MODE_FULL) || guest()) return null;
+        InputConnection ic = resolveToolTarget(target);
+        if (ic == null) return null;
+        // Two units give the neighbouring Unicode code point without importing the field.
+        CharSequence before = ic.getTextBeforeCursor(2, 0), after = ic.getTextAfterCursor(2, 0);
+        if (before == null || after == null || resolveToolTarget(target) != ic || selectionRevision != revision) return null;
+        String context = before.toString() + target.source + after;
+        int start = before.length(), end = start + target.source.length();
+        return remove ? TashkeelEngine.previewMarkRemoval(context, start, end)
+                : TashkeelEngine.previewSelection(context, start, end, TashkeelEngine.attached(), TashkeelEngine.mode);
+    }
+
+    private void showSelectionMarks(ToolTarget target, long revision, String reviewed, boolean remove) {
+        if (reviewed == null || !reviewed.equals(selectionMarks(target, revision, remove))) {
+            toastL("تغيّر التحديد"); return;
+        }
+        String message = L.t("قبل") + "\n" + target.source + "\n\n" + L.t("بعد") + "\n" + reviewed;
+        if (!remove) message += "\n\n" + L.t(getString(R.string.nk_migration_neokeyservice_2536));
+        String title = remove ? "معاينة إزالة الحركات" : "معاينة التشكيل";
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t(title))
+                .setMessage(message)
+                .setPositiveButton(L.t("تطبيق"), (d, w) -> applySelectionMarks(target, revision, reviewed, remove))
+                .setNegativeButton(L.t("إلغاء"), null).create());
+    }
+
+    private void applySelectionMarks(ToolTarget target, long revision, String reviewed, boolean remove) {
+        if (reviewed == null || !reviewed.equals(selectionMarks(target, revision, remove))) {
+            toastL("تغيّر التحديد"); return;
+        }
+        applyToolText(target, reviewed);
+    }
+
+    private void showListChoice(ToolTarget target) {
+        String src = target.source;
+        final String[] labels = {"ترتيب أبجدي", "ترقيم الأسطر", "إزالة الترقيم"};
+        final TextList.Op[] ops = {TextList.Op.SORT, TextList.Op.NUMBER, TextList.Op.STRIP};
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("القوائم"))
+                .setItems(labels, (d, which) -> {
+                    String out = TextList.apply(src, ops[which]);
+                    if (out == null) Toast.makeText(this, L.t("النص بهذا الشكل أصلاً"), Toast.LENGTH_SHORT).show();
+                    else showToolPreview(labels[which], target, out);
+                })
+                .create());
+    }
+
+    private void showSepChoice(ToolTarget target) {
+        String src = target.source;
+        final String[] labels = {"فاصلة عربية «،»", "شرطة «-»", "نقطة «•»"};
+        final String[] seps = {"، ", " - ", " • "};
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("فواصل ذكية"))
+                .setItems(labels, (d, which) -> {
+                    String out = TextList.joinLines(src, seps[which]);
+                    if (out == null) Toast.makeText(this, L.t("حدّد سطرين أو أكثر أول"), Toast.LENGTH_SHORT).show();
+                    else showToolPreview(labels[which], target, out);
+                })
+                .create());
+    }
+
+    /** W134: apply only when the target is provably still the previewed text — a changed selection,
+     *  a moved caret, or new typing since the preview refuses quietly instead of replacing the wrong text. */
+    private static final class ToolTarget {
+        final ClipboardEditor.Ticket<InputConnection> ticket;
+        final String source;
+        final boolean selected;
+        final int start, end;
+
+        ToolTarget(ClipboardEditor.Ticket<InputConnection> ticket, String source, boolean selected, int start, int end) {
+            this.ticket = ticket;
+            this.source = source;
+            this.selected = selected;
+            this.start = start;
+            this.end = end;
+        }
+    }
+
+    private void countProductivity(ProductivityCounters.Event event) {
+        ProductivityCounters counters = ProductivityCounters.SESSION;
+        counters.setEnabled(Theme.prefs(this).getBoolean(ProductivityCounters.PREF_ENABLED, false));
+        counters.record(event, previewEditorAllowed());
+    }
+
+    private boolean previewEditorAllowed() {
+        return allowsAutomaticHistory();
+    }
+
+    private int[] toolSelection(InputConnection ic) {
+        ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
+        if (et == null || et.text == null || et.startOffset < 0 || et.partialStartOffset >= 0
+                || et.selectionStart < 0 || et.selectionEnd < 0
+                || et.selectionStart > et.text.length() || et.selectionEnd > et.text.length()
+                || (long) et.startOffset + et.text.length() > Integer.MAX_VALUE) return null;
+        return new int[]{et.startOffset + et.selectionStart, et.startOffset + et.selectionEnd};
+    }
+
+    private ToolTarget captureToolTarget(InputConnection ic, String src, boolean selected) {
+        if (ic == null || !previewEditorAllowed()) return null;
+        ClipboardEditor.Ticket<InputConnection> ticket = clipboardEditor.capture(ic);
+        int[] position = ticket == null ? null : toolSelection(ic);
+        if (position == null || selected != (position[0] != position[1])) return null;
+        ToolTarget target = new ToolTarget(ticket, src, selected, position[0], position[1]);
+        return resolveToolTarget(target) == null ? null : target;
+    }
+
+    private InputConnection resolveToolTarget(ToolTarget target) {
+        if (!previewEditorAllowed()) return null;
+        InputConnection ic = clipboardEditor.resolve(target.ticket, getCurrentInputConnection());
+        if (ic == null) return null;
+        int[] position = toolSelection(ic);
+        if (position == null || position[0] != target.start || position[1] != target.end) return null;
+        if (target.source.isEmpty()) return ic;
+        CharSequence current = target.selected ? ic.getSelectedText(0) : ic.getTextBeforeCursor(target.source.length(), 0);
+        return current != null && target.source.contentEquals(current) ? ic : null;
+    }
+
+    private boolean applyToolText(ToolTarget target, String out) {
+        InputConnection ic = resolveToolTarget(target);
+        if (ic == null) { toastL(L.t(getString(R.string.nk_migration_neokeyservice_2638))); return false; }
+        if (target.source.equals(out) || !writeToolTarget(ic, target, out)) return false;
+        countProductivity(ProductivityCounters.Event.EDIT);
+        exitSelecting();
+        clearToolUndo();
+        if (clipboardEditor.resolve(target.ticket, getCurrentInputConnection()) == ic) {
+            toolUndoEditor = target.ticket;
+            undoBefore = target.source;
+            undoAfter = out;
+            int anchor = target.selected ? Math.min(target.start, target.end) : target.end - target.source.length();
+            if ((long) anchor + out.length() <= Integer.MAX_VALUE) undoToolPosition = anchor + out.length();
+        }
+        return true;
+    }
+
+    private boolean writeToolTarget(InputConnection ic, ToolTarget target, String out) {
+        ic.beginBatchEdit();
+        try {
+            if (!ic.finishComposingText() || resolveToolTarget(target) != ic) return false;
+            boolean stageRange = !target.selected && !target.source.isEmpty();
+            int stagedStart = target.end - target.source.length();
+            if (stageRange) {
+                int start = stagedStart;
+                if (start < 0 || !ic.setSelection(start, target.end)) return false;
+                int[] staged = toolSelection(ic);
+                CharSequence current = ic.getSelectedText(0);
+                if (staged == null || staged[0] != start || staged[1] != target.end
+                        || current == null || !target.source.contentEquals(current)
+                        || !previewEditorAllowed() || clipboardEditor.resolve(target.ticket, getCurrentInputConnection()) != ic) {
+                    restoreToolSelection(ic, target, stagedStart);
+                    return false;
+                }
+            }
+            if (!ic.commitText(out, 1)) {
+                if (stageRange) restoreToolSelection(ic, target, stagedStart);
+                return false;
+            }
+            return true;
+        } finally { ic.endBatchEdit(); }
+    }
+
+    /** Roll back only our own staging span; do not move a new caret after an editor refusal. */
+    private void restoreToolSelection(InputConnection ic, ToolTarget target, int stagedStart) {
+        if (!previewEditorAllowed() || clipboardEditor.resolve(target.ticket, getCurrentInputConnection()) != ic) return;
+        int[] position = toolSelection(ic);
+        if (position != null && position[0] == stagedStart && position[1] == target.end
+                && clipboardEditor.resolve(target.ticket, getCurrentInputConnection()) == ic)
+            ic.setSelection(target.start, target.end);
+    }
+
+    private void showToolPreview(String title, ToolTarget target, String out) {
+        if (resolveToolTarget(target) == null) { toastL(L.t(getString(R.string.nk_migration_neokeyservice_2638))); return; }
+        showToolDialog(new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t(title))
+                .setMessage(out)
+                .setPositiveButton(L.t("تطبيق"), (d, w) -> applyToolText(target, out))
+                .setNegativeButton(L.t("إلغاء"), null)
+                .create());
+    }
+
+    private void showToolDialog(android.app.AlertDialog dialog) {
+        if (view == null || view.getWindowToken() == null || dialog.getWindow() == null) return;
+        android.view.Window window = dialog.getWindow();
+        android.view.WindowManager.LayoutParams layout = window.getAttributes();
+        layout.token = view.getWindowToken();
+        layout.type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG;
+        window.setAttributes(layout);
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        try { dialog.show(); }
+        catch (android.view.WindowManager.BadTokenException e) { toastL(L.t("تعذّر فتح الأداة")); }
+    }
+
+    private void confirmSendPreview(long version, ClipboardEditor.Ticket<InputConnection> ticket,
+                                    int action, boolean noAction) {
+        if (version != sendPreviewVersion) return;
+        InputConnection ic = clipboardEditor.resolve(ticket, getCurrentInputConnection());
+        dismissSendPreview();
+        dismissRepeat();
+        if (ic == null || clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic) return;
+        sentEdits.clear();
+        sendIt(ic, action, noAction);
+    }
+
     private void showSendPreview(final int action, final boolean noAction) {
+        dismissSendPreview();
+        dismissRepeat();
+        InputConnection ic = getCurrentInputConnection();
+        ClipboardEditor.Ticket<InputConnection> ticket = clipboardEditor.capture(ic);
+        if (ticket == null) return;
+        long version = sendPreviewVersion;
         String body = SendPreview.build(sentEdits);
-        if (body == null) { sendIt(getCurrentInputConnection(), action, noAction); return; }
+        if (body == null) { confirmSendPreview(version, ticket, action, noAction); return; }
+        if (view == null || view.getWindowToken() == null) return;
         android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(L.t("ماذا كتبت فعلاً مقابل ما سيُرسل؟"))
                 .setMessage(L.t(body))
-                .setPositiveButton(L.t("إرسال"), (d, w) -> {
-                    sentEdits.clear();
-                    InputConnection ic2 = getCurrentInputConnection();
-                    if (ic2 != null) sendIt(ic2, action, noAction);
-                })
+                .setPositiveButton(L.t("إرسال"), (d, w) -> confirmSendPreview(version, ticket, action, noAction))
                 .setNegativeButton(L.t("تعديل"), null)
                 .create();
+        dlg.setOnDismissListener(d -> {
+            if (sendPreview == dlg) {
+                sendPreview = null;
+                sendPreviewVersion++;
+            }
+        });
         android.view.Window win = dlg.getWindow();
-        if (win != null) {
-            android.view.WindowManager.LayoutParams lp = win.getAttributes();
-            lp.token = view.getWindowToken();
-            lp.type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG;
-            win.setAttributes(lp);
-            win.addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
-        }
-        try { dlg.show(); } catch (Exception e) {
-            // the window could not attach — never block the send behind a UI failure
-            sentEdits.clear();
-            InputConnection ic2 = getCurrentInputConnection();
-            if (ic2 != null) sendIt(ic2, action, noAction);
+        if (win == null) return;
+        android.view.WindowManager.LayoutParams lp = win.getAttributes();
+        lp.token = view.getWindowToken();
+        lp.type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG;
+        win.setAttributes(lp);
+        win.addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        try {
+            sendPreview = dlg;
+            dlg.show();
+        } catch (android.view.WindowManager.BadTokenException e) {
+            // No confirmation was offered. Never send as a fallback.
+            dismissSendPreview();
+        dismissRepeat();
         }
     }
 
@@ -1999,15 +2761,20 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     public void onShift() {
         if (mode != Layouts.EN) return;
         long now = SystemClock.uptimeMillis();
-        if (shift == KeyboardView.SHIFT_LOCK) shift = KeyboardView.SHIFT_OFF;
-        else if (now - lastShiftTap < 350) shift = KeyboardView.SHIFT_LOCK;
-        else shift = shift == KeyboardView.SHIFT_ON ? KeyboardView.SHIFT_OFF : KeyboardView.SHIFT_ON;
-        lastShiftTap = now;
+        if (shift == KeyboardView.SHIFT_LOCK) {
+            shift = KeyboardView.SHIFT_OFF;
+            lastShiftTap = 0;
+        } else {
+            if (lastShiftTap != 0 && now - lastShiftTap < 350) shift = KeyboardView.SHIFT_LOCK;
+            else shift = shift == KeyboardView.SHIFT_ON ? KeyboardView.SHIFT_OFF : KeyboardView.SHIFT_ON;
+            lastShiftTap = now;
+        }
         view.setShiftState(shift);
     }
 
     @Override
     public void onModeChange(int type) {
+        lastShiftTap = 0;
         if (type == Key.TO_SYM) mode = Layouts.SYM;
         else if (type == Key.TO_SYM2) mode = Layouts.SYM2;
         else mode = arabic ? Layouts.AR : Layouts.EN;
@@ -2018,12 +2785,15 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onLanguageToggle() {
+        lastShiftTap = 0;
         arabic = !arabic;
         Theme.prefs(this).edit().putBoolean("arabic", arabic).apply();
         if (mode == Layouts.AR || mode == Layouts.EN) mode = arabic ? Layouts.AR : Layouts.EN;
         shift = KeyboardView.SHIFT_OFF;
         applyLayout();
+        applyGestureMap();
         updateAutoCaps();
+        updateSuggestions();
     }
 
     @Override
@@ -2060,6 +2830,8 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onClipInsertMany(final long[] ids) {   // W124: the picks paste as one, one per line, in pick order
+        final ClipboardEditor.Ticket<InputConnection> ticket = clipboardEditor.capture(getCurrentInputConnection());
+        if (ticket == null) return;
         clipStore.run(new ClipStore.Job<String>() {
             @Override public String run(ClipRepo r) {
                 List<String> parts = new ArrayList<>();
@@ -2069,17 +2841,15 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             }
         }, new ClipStore.Done<String>() {
             @Override public void done(String t) {
-                InputConnection ic = getCurrentInputConnection();
-                if (t == null || t.isEmpty() || ic == null) return;
-                ic.finishComposingText();
-                ic.commitText(t, 1);
-                reloadClips();
+                commitClipboardPaste(ticket, t);
             }
         });
     }
 
     @Override
     public void onClipInsert(final long id) {
+        final ClipboardEditor.Ticket<InputConnection> ticket = clipboardEditor.capture(getCurrentInputConnection());
+        if (ticket == null) return;
         clipStore.run(new ClipStore.Job<String>() {
             @Override public String run(ClipRepo r) {
                 String t = r.getText(id);
@@ -2088,14 +2858,41 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             }
         }, new ClipStore.Done<String>() {
             @Override public void done(String t) {
-                if (t == null) return;
-                InputConnection ic = getCurrentInputConnection();
-                if (ic == null) return;
-                ic.finishComposingText();
-                ic.commitText(t, 1);
-                reloadClips();
+                commitClipboardPaste(ticket, t);
             }
         });
+    }
+
+    private void insertClipShortcut(InputConnection ic, String key) {
+        if (!previewEditorAllowed() || guest()) return;
+        Long row = clipSc.get(key);
+        String typed = currentWord();
+        if (row == null || !key.equals(typed.toLowerCase(Locale.ROOT))) return;
+        ToolTarget target = captureToolTarget(ic, typed, false);
+        if (target == null) return;
+        long revision = selectionRevision;
+        clipStore.run(r -> r.textForShortcut(row, key), text -> {
+            if (!row.equals(clipSc.get(key)) || !commitClipShortcut(target, revision, text)) return;
+            recordAccept(StripAccept.CLIP);
+            clipStore.run(r -> { r.markUsed(row, System.currentTimeMillis()); return true; }, used -> reloadClips());
+        });
+    }
+
+    private boolean commitClipShortcut(ToolTarget target, long revision, String expansion) {
+        if (expansion == null || expansion.isEmpty() || revision != selectionRevision || guest()) return false;
+        return applyToolText(target, expansion);
+    }
+
+    private void commitClipboardPaste(ClipboardEditor.Ticket<InputConnection> ticket, String text) {
+        if (text == null || text.isEmpty()) return;
+        InputConnection ic = clipboardEditor.resolve(ticket, getCurrentInputConnection());
+        if (ic == null) return;
+        ic.finishComposingText();
+        if (clipboardEditor.resolve(ticket, getCurrentInputConnection()) != null) {
+            exitSelecting();
+            ic.commitText(text, 1);
+            reloadClips();
+        }
     }
 
     @Override
@@ -2128,18 +2925,45 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             case KeyboardView.E_DOWN: move(ic, KeyEvent.KEYCODE_DPAD_DOWN); break;
             case KeyboardView.E_HOME: homeEnd(ic, true); break;
             case KeyboardView.E_END: homeEnd(ic, false); break;
-            case KeyboardView.E_DELWORD: {
-                CharSequence b = ic.getTextBeforeCursor(64, 0);
-                if (TextUtils.isEmpty(b)) break;
-                int i = b.length();
-                while (i > 0 && Character.isWhitespace(b.charAt(i - 1))) i--;
-                while (i > 0 && !Character.isWhitespace(b.charAt(i - 1))) i--;
-                ic.deleteSurroundingText(b.length() - i, 0);
-                break;
-            }
+            case KeyboardView.E_DELWORD: deleteEditWord(ic); break;
             case KeyboardView.E_NEWLINE: ic.commitText("\n", 1); break;
             default: break;
         }
+    }
+
+    private static final int DELETE_WORD_WINDOW = 65;
+
+    private void deleteEditWord(InputConnection ic) {
+        if (!TextUtils.isEmpty(ic.getSelectedText(0))) {
+            ic.commitText("", 1);
+            return;
+        }
+        CharSequence before = ic.getTextBeforeCursor(DELETE_WORD_WINDOW, 0);
+        if (TextUtils.isEmpty(before)) return;
+        int end = before.length(), start = end;
+        while (start > 0) {
+            int c = Character.codePointBefore(before, start);
+            if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) break;
+            start -= Character.charCount(c);
+        }
+        while (start > 0) {
+            int c = Character.codePointBefore(before, start);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) break;
+            start -= Character.charCount(c);
+        }
+        // A truncated tail is not a complete word. Do not split it or a surrogate pair.
+        if (start == 0 && (end >= DELETE_WORD_WINDOW || Character.isLowSurrogate(before.charAt(0)))) return;
+        ic.deleteSurroundingText(end - start, 0);
+    }
+
+    // Typing, emoji, delete and clipboard paste collapse the selection; keeping
+    // select mode on after them makes the next arrow/Home/End extend a selection
+    // the user no longer wants. External caret moves still keep the mode, since
+    // we cannot tell them apart from our own shift-moves collapsing to the anchor.
+    private void exitSelecting() {
+        if (!selecting) return;
+        selecting = false;
+        view.setSelecting(false);
     }
 
     private void move(InputConnection ic, int code) {
@@ -2186,7 +3010,8 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onGlide(String keys) {
-        if (emojiSearch || clipSearch) return;
+        lastShiftTap = 0;
+        if (sensitive() || emojiSearch || clipSearch) return;
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         Dictionary d = mode == Layouts.AR ? dictAr : dictEn;
@@ -2194,10 +3019,11 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         if (found.isEmpty()) return;
         String best = found.get(0);
         if (mode == Layouts.EN && shift != KeyboardView.SHIFT_OFF)
-            best = shift == KeyboardView.SHIFT_LOCK ? best.toUpperCase() : Character.toUpperCase(best.charAt(0)) + best.substring(1);
+            best = shift == KeyboardView.SHIFT_LOCK ? best.toUpperCase(Locale.ROOT) : Character.toUpperCase(best.charAt(0)) + best.substring(1);
         CharSequence b = ic.getTextBeforeCursor(1, 0);
         boolean needSpace = b != null && b.length() == 1 && !Character.isWhitespace(b.charAt(0));
         if (decor != Decor.OFF) best = Decor.apply(best, decor);
+        exitSelecting();
         ic.commitText((needSpace ? " " : "") + best + " ", 1);
         finishWord(best);
         chars += best.length() + 1;
@@ -2208,18 +3034,129 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         updateSuggestions();
     }
 
+    private android.app.AlertDialog directionPreview;
+
+    private void dismissDirectionPreview() {
+        android.app.AlertDialog dialog = directionPreview;
+        directionPreview = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void openDirectionPreview() {
+        dismissDirectionPreview();
+        if (!DirectionPreviewPanel.eligibleBuild(this) || incognito || !editorPrivacy.allowsLearning()
+                || view == null || view.getWindowToken() == null) return;
+        InputConnection ic = getCurrentInputConnection();
+        ClipboardEditor.Ticket<InputConnection> visit = clipboardEditor.capture(ic);
+        if (visit == null) return;
+        CharSequence selection = ic.getSelectedText(0);
+        if (clipboardEditor.resolve(visit, getCurrentInputConnection()) == null) return;
+        View panel = DirectionPreviewPanel.onExplicitPreview(this, false, selection);
+        if (panel == null) {
+            Toast.makeText(this, getString(R.string.nk_migration_neokeyservice_3056), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this,
+                android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("معاينة اتجاه النص")
+                .setView(panel)
+                .setPositiveButton("إغلاق", null)
+                .create();
+        dialog.setOnDismissListener(d -> {
+            if (directionPreview == dialog) directionPreview = null;
+            ((android.view.ViewGroup) panel).removeAllViews();
+        });
+        android.view.Window win = dialog.getWindow();
+        if (win == null) return;
+        android.view.WindowManager.LayoutParams lp = win.getAttributes();
+        lp.token = view.getWindowToken();
+        lp.type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG;
+        win.setAttributes(lp);
+        win.addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                | android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        try {
+            directionPreview = dialog;
+            dialog.show();
+        } catch (android.view.WindowManager.BadTokenException e) {
+            dismissDirectionPreview();
+        }
+    }
+
+    private static TextSkills.Skill localSkill(int id) {
+        switch (id) {
+            case KeyboardView.TOOL_LIST: return TextSkills.Skill.LIST;
+            case KeyboardView.TOOL_SEP: return TextSkills.Skill.SEPARATORS;
+            case KeyboardView.TOOL_REPEAT: return TextSkills.Skill.REPEAT;
+            case KeyboardView.TOOL_CMD: return TextSkills.Skill.COMMAND;
+            case KeyboardView.TOOL_CONTEXT: return TextSkills.Skill.CONTEXT;
+            case KeyboardView.TOOL_PRECISION: return TextSkills.Skill.PRECISION;
+            default: return null;
+        }
+    }
+
+    private void openLocalSkill(InputConnection ic, TextSkills.Skill skill) {
+        if (!previewEditorAllowed()) { toastL(L.t("غير متاح في الحقول المحمية")); return; }
+        CharSequence selected = ic.getSelectedText(0);
+        int length = selected == null ? 0 : selected.length();
+        switch (TextSkills.authorize(skill, previewEditorAllowed(), length)) {
+            case NEED_CARET: toastL(L.t("ضع المؤشر دون تحديد لإدراج الأمر")); return;
+            case NEED_SELECTION: toastL(L.t("حدّد نصاً أولاً")); return;
+            case TOO_LONG: toastL(L.t("حدّد نصاً أقصر")); return;
+            case PROTECTED: return;
+            case ALLOW: break;
+        }
+        String source = length > 0 ? selected.toString() : "";
+        if (skill == TextSkills.Skill.LIST || skill == TextSkills.Skill.SEPARATORS) {
+            if (length == 0) source = currentLine(ic);
+            if (source != null && source.length() > skill.maxChars) { toastL(L.t("حدّد نصاً أقصر")); return; }
+            if (!TextList.eligible(source)) { toastL(L.t("حدّد سطرين أو أكثر أولاً")); return; }
+        }
+        ToolTarget target = captureToolTarget(ic, source, length > 0);
+        if (target == null) return;
+        switch (skill) {
+            case LIST: showListChoice(target); break;
+            case SEPARATORS: showSepChoice(target); break;
+            case REPEAT: showRepeatChoice(target); break;
+            case COMMAND: showCmdCenter(target); break;
+            case CONTEXT: showContextTools(target); break;
+            case PRECISION: showPrecisionTools(target); break;
+        }
+    }
+
     @Override
     public void onTool(int id) {
+        if (id == KeyboardView.TOOL_DIRECTION_QA) {
+            openDirectionPreview();
+            return;
+        }
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
+        TextSkills.Skill skill = localSkill(id);
+        if (skill != null) { openLocalSkill(ic, skill); return; }
         boolean ad = Theme.arabicDigits(this);
         if (id == KeyboardView.TOOL_HIJRI) {
             onText(TextTools.todayArabic(ad));
             return;
         }
+        if (id == KeyboardView.TOOL_TRANSLATE && !translationEditorEligible()) return;
+        if ((id == KeyboardView.TOOL_DIALECT || id == KeyboardView.TOOL_CASE
+                || id == KeyboardView.TOOL_DIGITS || id == KeyboardView.TOOL_FIXLANG) && !previewEditorAllowed()) return;
         CharSequence sel = ic.getSelectedText(0);
         if (id == KeyboardView.TOOL_INCOGNITO) {
             incognito = !incognito;
+            if (incognito) {
+                clearLocalAssist();
+                endClipSearch();
+                clearClipEditorFilter();
+                stopVoice();
+                clipboardReplay.suppress();
+                freshClip = clipChip = prevClipVal = swapOrig = swapNew = null;
+                swapEditor = guardEditor = ibanEditor = toneEditor = null;
+                toneFrom = toneTo = null;
+                lastWord = null;
+                lastKeyAt = 0;
+                draftArmed = false;
+            }
             Theme.prefs(this).edit().putBoolean("incognito", incognito).apply();
             view.setIncognito(incognito);
             Toast.makeText(this, incognito ? getString(R.string.nk_neokeyservice_ontext_1)
@@ -2251,9 +3188,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             synEnsure();
             convCol = (convCol + 1) % 4;
             String out = Dialect.synConvert(src, convCol);
-            replaceText(ic, src, selected, out);
-            Toast.makeText(this, out.equals(src) ? "ما لقيت كلمات أحولها"
-                    : "حوّلتها لل" + new String[]{"فصحى", "حجازي", "نجدي", "خليجي"}[convCol], Toast.LENGTH_SHORT).show();
+            if (out.equals(src)) toastL("ما لقيت كلمات أحولها");
+            else if (replaceText(ic, src, selected, out))
+                toastL("حوّلتها لل" + new String[]{"فصحى", "حجازي", "نجدي", "خليجي"}[convCol]);
             return;
         }
         if (id >= KeyboardView.TOOL_BIGKEYS && id <= KeyboardView.TOOL_MOTION) {
@@ -2267,16 +3204,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             return;
         }
         if (id == KeyboardView.TOOL_UNDO) {
-            CharSequence b = undoAfter == null ? null : ic.getTextBeforeCursor(undoAfter.length(), 0);
-            if (b == null || !b.toString().equals(undoAfter)) {
+            if (!TextUtils.isEmpty(sel) || !undoToolChange(ic)) {
                 Toast.makeText(this, "ما فيه شي أتراجع عنه", Toast.LENGTH_SHORT).show();
-                return;
             }
-            ic.beginBatchEdit();
-            ic.deleteSurroundingText(undoAfter.length(), 0);
-            ic.commitText(undoBefore, 1);
-            ic.endBatchEdit();
-            undoAfter = null;
             return;
         }
         if (id == KeyboardView.TOOL_CASE || id == KeyboardView.TOOL_SEARCH || id == KeyboardView.TOOL_SHARE) {
@@ -2334,8 +3264,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             }
             String fixed = TextTools.fixLayout(src);
             boolean toArabic = TextTools.isMostlyLatin(src);
-            replaceText(ic, src, selected, fixed);
-            if (toArabic != arabic) onLanguageToggle();
+            if (replaceText(ic, src, selected, fixed) && toArabic != arabic) onLanguageToggle();
             return;
         }
         if (id == KeyboardView.TOOL_CALC) {
@@ -2346,6 +3275,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                 Toast.makeText(this, getString(R.string.nk_neokeyservice_replacetext_1), Toast.LENGTH_SHORT).show();
                 return;
             }
+            exitSelecting();
             if (!TextUtils.isEmpty(sel)) {
                 ic.commitText(sel + " = " + res, 1);
             } else {
@@ -2374,42 +3304,249 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         catch (Exception x) { Dialect.synLoad(null); }
     }
 
-    private void replaceText(InputConnection ic, String src, boolean selected, String out) {
-        undoBefore = src;
-        undoAfter = out;
+    private String offerRewriteChip(InputConnection ic, String chip) {
+        rewriteEditor = clipboardEditor.capture(ic);
+        rewriteChip = chip;
+        return chip;
+    }
+
+    private void applyRewriteSuggestion(InputConnection ic, String chip) {
+        String source = softFrom;
+        if (source == null || !chip.equals(rewriteChip)) return;
+        ClipboardEditor.Ticket<InputConnection> ticket = rewriteEditor;
+        rewriteChip = null;
+        rewriteEditor = null;
+        softFrom = null;
+        replaceMatchingSuggestionSuffix(ic, ticket, source + " ",
+                chip.substring(chip.indexOf(' ') + 1) + " ");
+    }
+
+    private void applyVerseSuggestion(InputConnection ic, String chip) {
+        String[] hit = quranHit;
+        ClipboardEditor.Ticket<InputConnection> ticket = quranEditor;
+        quranHit = null;
+        quranEditor = null;
+        if (hit == null) {
+            Toast.makeText(this, getString(R.string.nk_service_quran_toast), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (chip.equals(hit[4])) replaceMatchingSuggestionSuffix(ic, ticket, hit[3], hit[1]);
+    }
+
+    // A replacement chip must never become an insertion when the editor changed.
+    private boolean replaceMatchingSuggestionSuffix(InputConnection ic,
+            ClipboardEditor.Ticket<InputConnection> ticket, String expected, String replacement) {
+        if (ic == null || clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic
+                || expected.isEmpty() || !TextUtils.isEmpty(ic.getSelectedText(0))) return false;
+        CharSequence actual = ic.getTextBeforeCursor(expected.length(), 0);
+        if (actual == null || !expected.contentEquals(actual)
+                || clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic) return false;
         ic.beginBatchEdit();
-        if (!selected) ic.deleteSurroundingText(src.length(), 0);
-        ic.commitText(out, 1);
-        ic.endBatchEdit();
+        try {
+            if (!ic.deleteSurroundingText(expected.length(), 0)) return false;
+            exitSelecting();
+            return ic.commitText(replacement, 1);
+        } finally {
+            ic.endBatchEdit();
+        }
+    }
+
+    private int undoToolPosition = -1;
+
+    private void clearToolUndo() {
+        undoToolPosition = -1;
+        toolUndoEditor = null;
+        undoBefore = undoAfter = null;
+    }
+
+    // W113: the swap-back lands only in the editor visit that saw the swap; a stale
+    // chip in another field, an active selection or a refused edit only re-shows the original.
+    private void applySwapSuggestion(InputConnection ic) {
+        String nw = swapNew, og = swapOrig;
+        ClipboardEditor.Ticket<InputConnection> ticket = swapEditor;
+        if (nw != null && og != null && clipboardEditor.resolve(ticket, getCurrentInputConnection()) == ic
+                && TextUtils.isEmpty(ic.getSelectedText(0))) {
+            CharSequence sb = ic.getTextBeforeCursor(nw.length() + 2, 0);
+            if (sb != null) {
+                String b = sb.toString();
+                int cut = b.lastIndexOf(nw);
+                if (cut >= 0 && b.substring(cut + nw.length()).trim().isEmpty()
+                        && clipboardEditor.resolve(ticket, getCurrentInputConnection()) == ic) {
+                    ic.beginBatchEdit();
+                    try {
+                        if (ic.deleteSurroundingText(b.length() - cut, 0) && ic.commitText(og, 1)) {
+                            swapNew = null;
+                            swapOrig = null;
+                            swapEditor = null;
+                            return;
+                        }
+                    } finally {
+                        ic.endBatchEdit();
+                    }
+                }
+            }
+        }
+        if (og != null) Toast.makeText(this, getString(R.string.nk_service_swap_toast) + " " + og, Toast.LENGTH_LONG).show();
+    }
+
+    // W106: the delete lands only in the editor visit that flagged the number; the
+    // chip is spent either way, so a stale or guarded tap is a plain no-op.
+    private void applyGuardSuggestion(InputConnection ic) {
+        String span = guardSpan;
+        ClipboardEditor.Ticket<InputConnection> ticket = guardEditor;
+        guardSpan = null;
+        guardEditor = null;
+        if (span == null || clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic
+                || !TextUtils.isEmpty(ic.getSelectedText(0))) return;
+        CharSequence gb = ic.getTextBeforeCursor(span.length(), 0);
+        if (gb != null && span.contentEquals(gb)
+                && clipboardEditor.resolve(ticket, getCurrentInputConnection()) == ic) {
+            ic.deleteSurroundingText(span.length(), 0);
+        }
+    }
+
+    // W111: the tidy-up lands only in the editor visit that checked the IBAN.
+    private void applyIbanSuggestion(InputConnection ic) {
+        String[] h = ibanHit;
+        ClipboardEditor.Ticket<InputConnection> ticket = ibanEditor;
+        ibanHit = null;
+        ibanEditor = null;
+        if (h != null && "ok".equals(h[0])) {
+            if (clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic
+                    || !TextUtils.isEmpty(ic.getSelectedText(0))) return;
+            CharSequence ib = ic.getTextBeforeCursor(h[1].length(), 0);
+            if (ib != null && h[1].contentEquals(ib)
+                    && clipboardEditor.resolve(ticket, getCurrentInputConnection()) == ic) {
+                ic.beginBatchEdit();
+                try {
+                    if (ic.deleteSurroundingText(ib.length(), 0)) ic.commitText(h[2] + " ", 1);
+                } finally {
+                    ic.endBatchEdit();
+                }
+            }
+        } else {
+            Toast.makeText(this, getString(R.string.nk_service_iban_toast), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // W109: the warmer wording lands only in the editor visit that read the sharp one.
+    // toneFrom is the tone chip's own source now — rewrite chips share softFrom and
+    // must never be read or cleared by this path (their ticket guards them).
+    private void applyToneSuggestion(InputConnection ic) {
+        String from = toneFrom, to = toneTo;
+        ClipboardEditor.Ticket<InputConnection> ticket = toneEditor;
+        toneFrom = null;
+        toneTo = null;
+        toneEditor = null;
+        if (from == null || to == null || clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic
+                || !TextUtils.isEmpty(ic.getSelectedText(0))) return;
+        CharSequence tb = ic.getTextBeforeCursor(from.length() + 1, 0);
+        if (tb == null || !(from + " ").contentEquals(tb)
+                || clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic) return;
+        ic.beginBatchEdit();
+        try {
+            if (ic.deleteSurroundingText(tb.length(), 0)) ic.commitText(to + " ", 1);
+        } finally {
+            ic.endBatchEdit();
+        }
+    }
+
+    // A glide alternative rewrites the glided word's own span; with an active selection
+    // the delete would take the span while the commit replaces the selection — refuse.
+    private void applyGlideSuggestion(InputConnection ic, String word) {
+        if (!TextUtils.isEmpty(ic.getSelectedText(0))) return;
+        ic.deleteSurroundingText(glideWord.length(), 0);
+        String w2 = word + " ";
+        ic.commitText(w2, 1);
+        if (learnOn && !incognito && editorPrivacy.allowsLearning()) dictFor(word).learn(word);
+        glideAlts.remove(word);
+        glideAlts.add(0, glideWord.trim());
+        glideWord = w2;
+    }
+
+    private boolean undoToolChange(InputConnection ic) {
+        ClipboardEditor.Ticket<InputConnection> ticket = toolUndoEditor;
+        String before = undoBefore, after = undoAfter;
+        if (ic == null || before == null || after == null || after.isEmpty()
+                || clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic) return false;
+        if (undoToolPosition >= 0) {
+            ToolTarget target = new ToolTarget(ticket, after, false, undoToolPosition, undoToolPosition);
+            if (resolveToolTarget(target) != ic || !writeToolTarget(ic, target, before)) return false;
+            countProductivity(ProductivityCounters.Event.UNDO);
+            clearToolUndo();
+            return true;
+        }
+        CharSequence current = ic.getTextBeforeCursor(after.length(), 0);
+        if (current == null || !after.contentEquals(current)
+                || clipboardEditor.resolve(ticket, getCurrentInputConnection()) != ic) return false;
+        clearToolUndo();
+        ic.beginBatchEdit();
+        try {
+            return ic.deleteSurroundingText(after.length(), 0) && ic.commitText(before, 1);
+        } finally { ic.endBatchEdit(); }
+    }
+
+    /** Legacy explicit tools use the same one-write, editor-bound path as previewed tools. */
+    private boolean replaceText(InputConnection ic, String src, boolean selected, String out) {
+        if (src == null || out == null || src.equals(out)) return false;
+        ToolTarget target = captureToolTarget(ic, src, selected);
+        return target != null && applyToolText(target, out);
+    }
+
+    private long translationRevision, translationDispatched;
+
+    private boolean translationEditorEligible() {
+        return !incognito && editorPrivacy.allowsLearning();
+    }
+
+    private InputConnection translationEditor(ToolTarget target, long revision, long atSelection) {
+        if (target == null || revision != translationRevision || atSelection != selectionRevision
+                || !translationEditorEligible() || guest()) return null;
+        return resolveToolTarget(target);
+    }
+
+    private NetGate.Decision translationPolicy() {
+        SharedPreferences prefs = Theme.prefs(this);
+        return NetGate.full(prefs.getString(NetGate.MASTER_PREF, "off"),
+                prefs.getString(NetGate.capPref(NetGate.CAP_TRANSLATE), "off"), NetGate.CAP_TRANSLATE, false);
+    }
+
+    private boolean translationDispatchAllowed(ToolTarget target, long revision, long atSelection, boolean consent) {
+        if (translationEditor(target, revision, atSelection) == null) return false;
+        NetGate.Decision now = translationPolicy();
+        return consent ? now.ask : now.allowed;
+    }
+
+    private boolean claimTranslationDispatch(ToolTarget target, long revision, long atSelection, boolean consent) {
+        if (translationDispatched == revision || !translationDispatchAllowed(target, revision, atSelection, consent)) return false;
+        translationDispatched = revision;
+        return true;
     }
 
     private void translate(final String src, final boolean selected) {
-        // G1 (NEOKEY 1.0 GLOBAL — إصلاح P1): كانت هذه الاتصال الوحيد خارج بوابة
-        // NetGate — نقرة أداة واحدة ترسل نص المستخدم إلى Google دون مفتاح رئيسي
-        // ولا موافقة ولا تدقيق، بنقص في المعمارية التي يحمي بها كل الاتصالات الأخرى.
-        // الآن نفس المسار الموحد: فشل مغلق، ثم موافقة صريحة عند "ask"، ثم سطر تدقيق
-        // بلا نص مستخدم (نفس عقد WriterActivity.audit حرفياً).
-        SharedPreferences gp = Theme.prefs(this);
-        NetGate.Decision gd = NetGate.full(gp.getString(NetGate.MASTER_PREF, "off"),
-                gp.getString(NetGate.capPref(NetGate.CAP_TRANSLATE), "off"), NetGate.CAP_TRANSLATE, false);
-        auditTranslate(gd);
-        if (gd.ask) {
+        final long revision = ++translationRevision, atSelection = selectionRevision;
+        final ToolTarget target = captureToolTarget(getCurrentInputConnection(), src, selected);
+        if (translationEditor(target, revision, atSelection) == null) return;
+        NetGate.Decision gate = translationPolicy();
+        auditTranslate(gate);
+        if (gate.ask) {
             new android.app.AlertDialog.Builder(this)
                     .setTitle(L.t("إذن اتصال خارجي"))
                     .setMessage(L.t(getString(R.string.nk_neokeyservice_translate_consent)))
                     .setPositiveButton(L.t("أسمح بهذا الإرسال"), (d, w) -> {
+                        if (!translationDispatchAllowed(target, revision, atSelection, true)) return;
                         auditTranslate(NetGate.ALLOW_ASK);
-                        translateSend(src, selected);
+                        translateSend(target, revision, atSelection, true);
                     })
                     .setNegativeButton(L.t("لا"), (d, w) -> auditTranslate(NetGate.DENY_CAP))
                     .show();
             return;
         }
-        if (!gd.allowed) {
+        if (!gate.allowed) {
             Toast.makeText(this, getString(R.string.nk_neokeyservice_translate_denied), Toast.LENGTH_LONG).show();
             return;
         }
-        translateSend(src, selected);
+        translateSend(target, revision, atSelection, false);
     }
 
     /** سطر تدقيق قدرة الترجمة — القدرة والقرار والزمن فقط، لا نص مستخدم أبداً. */
@@ -2428,7 +3565,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     }
 
     /** إرسال الترجمة الفعلي — يعمل فقط بعد قرار بوابة مسموح (فشل مغلق). */
-    private void translateSend(final String src, final boolean selected) {
+    private void translateSend(ToolTarget target, long revision, long atSelection, boolean consent) {
+        if (!claimTranslationDispatch(target, revision, atSelection, consent)) return;
+        final String src = target.source;
         final boolean toEn = !TextTools.isMostlyLatin(src);
         Toast.makeText(this, toEn ? "جاري الترجمة للإنجليزي…" : "جاري الترجمة للعربي…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
@@ -2455,22 +3594,12 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             } catch (Exception ignored) { }
             final String result = out;
             main.post(() -> {
-                InputConnection ic = getCurrentInputConnection();
-                if (result == null || result.isEmpty() || ic == null) {
+                if (!translationDispatchAllowed(target, revision, atSelection, consent)) return;
+                if (result == null || result.isEmpty()) {
                     Toast.makeText(this, getString(R.string.nk_neokeyservice_thread_1), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (selected) {
-                    CharSequence cur = ic.getSelectedText(0);
-                    if (cur == null || !cur.toString().equals(src)) return;
-                    undoBefore = src;
-                    undoAfter = result;
-                    ic.commitText(result, 1);
-                } else {
-                    CharSequence b = ic.getTextBeforeCursor(src.length(), 0);
-                    if (b == null || !b.toString().equals(src)) return;
-                    replaceText(ic, src, false, result);
-                }
+                applyToolText(target, result);
             });
         }).start();
     }
@@ -2518,6 +3647,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         clipTab = tab;
         clipCat = 0;
         clipLimit = 60;
+        if (clipSearch) countClipSearch();
         reloadClips();
     }
 
@@ -2525,6 +3655,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     public void onClipCategory(long cat) {
         clipCat = cat;
         clipLimit = 60;
+        if (clipSearch) countClipSearch();
         reloadClips();
     }
 
@@ -2546,6 +3677,10 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     @Override
     public void onClipSearch() {
+        if (!previewEditorAllowed()) return;
+        // W129: one live search at a time — a shadowed emoji session would resurface stale after this one ends.
+        emojiSearch = false;
+        emojiQuery.setLength(0);
         clipSearch = true;
         clipBuf.setLength(0);
         if (clipQuery != null) clipBuf.append(clipQuery);
@@ -2560,28 +3695,59 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         reloadClips();
     }
 
-    /** Live result count while typing; only the newest query's answer is shown. */
+    private void cancelClipSearchCount() {
+        clipSearchSeq++;
+        if (clipSearchTask != null) main.removeCallbacks(clipSearchTask);
+        clipSearchTask = null;
+        clipSearchHits = -1;
+    }
+
+    private void endClipSearch() {
+        cancelClipSearchCount();
+        clipSearch = false;
+        clipBuf.setLength(0);
+    }
+
+    private void clearClipEditorFilter() {
+        if (clipQuery == null) return;
+        clipQuery = null;
+        clipLimit = 60;
+        clipList = new ArrayList<>();
+        clipMore = false;
+        if (view != null) view.setClips(clipList, clipTab, null, clipPins, clipCats, clipCat, false);
+        if (clipStore != null) reloadClips();
+    }
+
+    /** Coalesce fast typing; old work may finish, but it cannot publish any count. */
     private void countClipSearch() {
+        cancelClipSearchCount();
+        if (!clipSearch || !previewEditorAllowed()) return;
+        final long seq = clipSearchSeq;
         final String q = clipBuf.toString();
-        final int seq = ++clipSearchSeq;
         final int tab = clipTab;
         final long cat = clipCat;
         updateSuggestions();
         if (q.trim().isEmpty()) return;
-        clipStore.run(new ClipStore.Job<Integer>() {
-            @Override public Integer run(ClipRepo r) { return seq != clipSearchSeq ? null : r.searchCount(tab, cat, q); }
-        }, new ClipStore.Done<Integer>() {
-            @Override public void done(Integer n) {
-                if (n == null || seq != clipSearchSeq || !clipSearch) return;
-                clipSearchHits = n;
-                updateSuggestions();
-            }
-        });
+        clipSearchTask = () -> {
+            if (seq != clipSearchSeq || !clipSearch || !previewEditorAllowed()) return;
+            clipSearchTask = null;
+            clipStore.run(new ClipStore.Job<Integer>() {
+                @Override public Integer run(ClipRepo r) { return seq != clipSearchSeq ? null : r.searchCount(tab, cat, q); }
+            }, new ClipStore.Done<Integer>() {
+                @Override public void done(Integer n) {
+                    if (n == null || seq != clipSearchSeq || !clipSearch || !previewEditorAllowed()) return;
+                    clipSearchHits = n;
+                    updateSuggestions();
+                }
+            });
+        };
+        main.postDelayed(clipSearchTask, 90);
     }
 
     private void finishClipSearch() {
         String q = clipBuf.toString().trim();
-        clipSearch = false;
+        endClipSearch();
+        if (!previewEditorAllowed()) return;
         clipQuery = q.isEmpty() ? null : q;
         clipLimit = 60;
         view.showPanel(KeyboardView.PANEL_CLIP);
@@ -2595,6 +3761,9 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             case KeyboardView.CA_INSERT: onClipInsert(id); return;
             case KeyboardView.CA_PIN: onPinClip(id); return;
             case KeyboardView.CA_FIX: {   // W123: insert the fixed text (clean link / tidy / swapped digits)
+                // the async read must not land the fix in a field the user has since left
+                final ClipboardEditor.Ticket<InputConnection> ticket = clipboardEditor.capture(getCurrentInputConnection());
+                if (ticket == null) return;
                 clipStore.run(new ClipStore.Job<String>() {
                     @Override public String run(ClipRepo r) {
                         String t = r.getText(id);
@@ -2603,12 +3772,7 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                     }
                 }, new ClipStore.Done<String>() {
                     @Override public void done(String t) {
-                        String f = Dialect.clipFix(t);
-                        InputConnection ic = getCurrentInputConnection();
-                        if (f == null || ic == null) return;
-                        ic.finishComposingText();
-                        ic.commitText(f, 1);
-                        reloadClips();
+                        commitClipboardPaste(ticket, Dialect.clipFix(t));
                     }
                 });
                 return;
@@ -2706,24 +3870,44 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         }
     }
 
+    private static final class PinResult {
+        static final int UNPINNED = -1;
+        final int status;
+        final long reviewedDrop;
+        PinResult(int status, long reviewedDrop) { this.status = status; this.reviewedDrop = reviewedDrop; }
+    }
+
     @Override
     public void onPinClip(final long id) {
-        clipStore.run(new ClipStore.Job<Integer>() {
-            @Override public Integer run(ClipRepo r) {
+        if (!previewEditorAllowed()) return;
+        final ClipboardEditor.Ticket<InputConnection> ticket = clipboardEditor.capture(getCurrentInputConnection());
+        if (ticket == null) return;
+        clipStore.run(new ClipStore.Job<PinResult>() {
+            @Override public PinResult run(ClipRepo r) {
                 ClipItem it = r.item(id);
-                if (it == null) return ClipRepo.PIN_MISSING;
-                if (it.pinned) { r.unpin(id); return -1; }
-                return r.pin(id);
+                if (it == null) return new PinResult(ClipRepo.PIN_MISSING, 0);
+                if (it.pinned) { r.unpin(id); return new PinResult(PinResult.UNPINNED, 0); }
+                int status = r.pin(id);
+                return new PinResult(status, status == ClipRepo.PIN_FULL ? r.lastPin() : 0);
             }
-        }, new ClipStore.Done<Integer>() {
-            @Override public void done(Integer res) {
-                if (res == null) return;
-                if (res == ClipRepo.PIN_FULL) { askReplacePin(id); return; }
-                if (res == ClipRepo.PIN_OK) Toast.makeText(NeoKeyService.this, L.t("تم التثبيت"), Toast.LENGTH_SHORT).show();
-                else if (res == -1) Toast.makeText(NeoKeyService.this, L.t("أُلغي التثبيت"), Toast.LENGTH_SHORT).show();
+        }, new ClipStore.Done<PinResult>() {
+            @Override public void done(PinResult result) {
+                if (result == null) return;
+                if (result.status == ClipRepo.PIN_FULL && result.reviewedDrop > 0) {
+                    if (pinEditorCurrent(ticket)) askReplacePin(id, result.reviewedDrop, ticket);
+                    return;
+                }
+                if (pinEditorCurrent(ticket)) {
+                    if (result.status == ClipRepo.PIN_OK) toastL("تم التثبيت");
+                    else if (result.status == PinResult.UNPINNED) toastL("أُلغي التثبيت");
+                }
                 reloadClips();
             }
         });
+    }
+
+    private boolean pinEditorCurrent(ClipboardEditor.Ticket<InputConnection> ticket) {
+        return previewEditorAllowed() && clipboardEditor.resolve(ticket, getCurrentInputConnection()) != null;
     }
 
     /** W126/W128: in a banking app, say why the bank refuses us and which keyboards it trusts. */
@@ -2741,7 +3925,8 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
     }
 
     /** 101st pin: offer to give up the last pinned item, or cancel. */
-    private void askReplacePin(final long id) {
+    private void askReplacePin(final long id, final long reviewedDrop,
+                               final ClipboardEditor.Ticket<InputConnection> ticket) {
         if (view == null || view.getWindowToken() == null) {
             toastL("وصلت للحد الأقصى ١٠٠ مثبّت");
             return;
@@ -2751,10 +3936,17 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
                 .setMessage(L.t(getString(R.string.nk_neokeyservice_askreplacepin_1)))
                 .setPositiveButton(L.t("استبدال"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
+                        if (!pinEditorCurrent(ticket)) return;
                         clipStore.run(new ClipStore.Job<Integer>() {
-                            @Override public Integer run(ClipRepo r) { return r.replacePin(r.lastPin(), id); }
+                            @Override public Integer run(ClipRepo r) { return r.replacePin(reviewedDrop, id); }
                         }, new ClipStore.Done<Integer>() {
-                            @Override public void done(Integer x) { reloadClips(); }
+                            @Override public void done(Integer x) {
+                                if (pinEditorCurrent(ticket)) {
+                                    if (x != null && x == ClipRepo.PIN_OK) toastL("تم التثبيت");
+                                    else toastL(getString(R.string.nk_migration_neokeyservice_3946));
+                                }
+                                reloadClips();
+                            }
                         });
                     }
                 })
@@ -2795,9 +3987,14 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
 
     // ------------------------------------------------------------ voice typing
 
+    private long dictationGeneration;
+
     @Override
     public void onVoice() {
         if (listening) { stopVoice(); return; }
+        if (incognito || !editorPrivacy.allowsLearning()) return;
+        ClipboardEditor.Ticket<InputConnection> ticket = clipboardEditor.capture(getCurrentInputConnection());
+        if (ticket == null) return;
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Intent i = new Intent(this, SetupActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -2811,7 +4008,8 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
         }
         try {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-            recognizer.setRecognitionListener(voiceListener);
+            long generation = ++dictationGeneration;
+            recognizer.setRecognitionListener(voiceListener(generation, ticket));
             Intent it = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             it.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             // W91: the recognizer hears the active dialect — Gulf speech asks ar-AE
@@ -2821,40 +4019,52 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             it.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
             it.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             it.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-            recognizer.startListening(it);
             listening = true;
             view.setVoice(1, "");
+            recognizer.startListening(it);
         } catch (Exception e) {
             stopVoice();
         }
     }
 
     private void stopVoice() {
+        dictationGeneration++;
         listening = false;
-        if (recognizer != null) {
-            try { recognizer.cancel(); recognizer.destroy(); } catch (Exception ignored) { }
-            recognizer = null;
+        SpeechRecognizer old = recognizer;
+        recognizer = null;
+        if (old != null) {
+            try { old.cancel(); } catch (Exception ignored) { }
+            try { old.destroy(); } catch (Exception ignored) { }
         }
         if (view != null) view.setVoice(0, "");
     }
 
-    private void commitVoice(String text) {
-        InputConnection ic = getCurrentInputConnection();
+    private InputConnection dictationEditor(long generation, ClipboardEditor.Ticket<InputConnection> ticket) {
+        if (generation != dictationGeneration || !listening || incognito || !editorPrivacy.allowsLearning()) return null;
+        return clipboardEditor.resolve(ticket, getCurrentInputConnection());
+    }
+
+    private void commitVoice(long generation, ClipboardEditor.Ticket<InputConnection> ticket, String text) {
+        InputConnection ic = dictationEditor(generation, ticket);
         if (ic == null || text == null || text.trim().isEmpty()) return;
         CharSequence b = ic.getTextBeforeCursor(1, 0);
         boolean needSpace = b != null && b.length() == 1 && !Character.isWhitespace(b.charAt(0));
-        ic.commitText((needSpace ? " " : "") + text.trim() + " ", 1);
+        if (dictationEditor(generation, ticket) != ic
+                || !ic.commitText((needSpace ? " " : "") + text.trim() + " ", 1)) return;
         chars += text.length();
         words += text.trim().split("\\s+").length;
     }
 
-    private final RecognitionListener voiceListener = new RecognitionListener() {
-        @Override public void onReadyForSpeech(Bundle b) { if (view != null) view.setVoice(1, ""); }
+    private RecognitionListener voiceListener(long generation, ClipboardEditor.Ticket<InputConnection> ticket) {
+        return new RecognitionListener() {
+        @Override public void onReadyForSpeech(Bundle b) { if (dictationEditor(generation, ticket) != null && view != null) view.setVoice(1, ""); }
         @Override public void onBeginningOfSpeech() { }
         @Override public void onRmsChanged(float v) { }
         @Override public void onBufferReceived(byte[] bytes) { }
-        @Override public void onEndOfSpeech() { if (view != null) view.setVoice(2, ""); }
+        @Override public void onEndOfSpeech() { if (dictationEditor(generation, ticket) != null && view != null) view.setVoice(2, ""); }
         @Override public void onError(int error) {
+            if (generation != dictationGeneration) return;
+            if (dictationEditor(generation, ticket) == null) { stopVoice(); return; }
             String msg;
             switch (error) {
                 case SpeechRecognizer.ERROR_NO_MATCH:
@@ -2868,17 +4078,21 @@ public class NeoKeyService extends InputMethodService implements KeyboardView.Li
             stopVoice();
         }
         @Override public void onResults(Bundle b) {
-            List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-            if (r != null && !r.isEmpty()) commitVoice(Correction2.voicePick(r, dictAr,
+            if (generation != dictationGeneration) return;
+            if (dictationEditor(generation, ticket) == null) { stopVoice(); return; }
+            List<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            if (r != null && !r.isEmpty()) commitVoice(generation, ticket, Correction2.voicePick(r, dictAr,
                     voiceDialect == null ? null : dialectDict(voiceDialect)));
-            stopVoice();
+            if (generation == dictationGeneration) stopVoice();
         }
         @Override public void onPartialResults(Bundle b) {
-            List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            if (dictationEditor(generation, ticket) == null) return;
+            List<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             if (r != null && !r.isEmpty() && view != null) view.setVoice(1, r.get(0));
         }
         @Override public void onEvent(int t, Bundle b) { }
-    };
+        };
+    }
 
     private void flushStats() {
         if (words == 0 && chars == 0) return;

@@ -100,9 +100,24 @@ public class ClipRepoTest {
         long last = r.lastPin();
         check("replace pin swaps atomically", r.replacePin(last, ids.get(100)) == ClipRepo.PIN_OK && r.pinCount() == 100
                 && !r.item(last).pinned && r.item(ids.get(100)).pinned);
+        long newTail = r.lastPin();
+        r.movePin(newTail, 0);
+        long currentTail = r.lastPin();
+        check("stale review after reorder leaves both pins intact", currentTail != newTail
+                && r.replacePin(newTail, last) == ClipRepo.PIN_STALE && r.item(newTail).pinned
+                && r.item(currentTail).pinned && !r.item(last).pinned);
+        check("incoming clip already pinned never drops another pin", r.replacePin(currentTail, newTail) == ClipRepo.PIN_STALE
+                && r.item(currentTail).pinned && r.pinCount() == 100);
+        check("missing incoming clip keeps existing pin", r.replacePin(currentTail, -9) == ClipRepo.PIN_MISSING
+                && r.item(currentTail).pinned);
+        r.unpin(ids.get(2));
+        check("free slot after review never displaces another pin", r.replacePin(currentTail, last) == ClipRepo.PIN_STALE
+                && r.item(currentTail).pinned && r.pinCount() == 99 && !r.item(last).pinned);
+        r.pin(ids.get(2));
         r.unpin(ids.get(3));
         check("unpin", !r.item(ids.get(3)).pinned && r.pinCount() == 99);
         check("re-pin goes to end", r.pin(ids.get(3)) == ClipRepo.PIN_OK && r.pinnedList().get(99).id == ids.get(3));
+        r.movePin(ids.get(0), 0);
         r.movePin(ids.get(3), 0);
         List<ClipItem> pl = r.pinnedList();
         check("move pin to first", pl.get(0).id == ids.get(3) && pl.get(1).id == ids.get(0));
@@ -205,6 +220,37 @@ public class ClipRepoTest {
         check("find in 100k text", nh > 100);
         int[] cnt = ClipText.counts("سطر 😀\nline two");
         check("counts chars/words/lines (emoji = 1)", cnt[0] == 14 && cnt[1] == 4 && cnt[2] == 2);
+
+        ClipRepo longSearch = fresh();
+        char[] repeated = new char[6000];
+        Arrays.fill(repeated, 'ب');
+        String longNeedle = new String(repeated);
+        longSearch.add("قبل " + longNeedle + " بعد", now, id);
+        List<ClipItem> matches = longSearch.search(0, longNeedle, 10);
+        check("query larger than preview keeps the real hit without an impossible highlight",
+                matches.size() == 1 && matches.get(0).id == id[0] && matches.get(0).matchStart == -1
+                && longSearch.searchCount(0, longNeedle) == 1);
+
+        ClipRepo searchedEmoji = fresh();
+        String beforeEmoji = "ب" + String.format("%420s", "").replace(' ', 'َ') + " TARGET";
+        int start = beforeEmoji.indexOf("TARGET") - 40;
+        int filler = start + ClipItem.PREVIEW + 80 - 1 - beforeEmoji.length();
+        String withEmoji = beforeEmoji + String.format("%" + filler + "s", "").replace(' ', 'x') + "😀 after";
+        searchedEmoji.add(withEmoji, now, id);
+        ClipItem emojiHit = searchedEmoji.search(0, "target", 10).get(0);
+        check("fallback search keeps highlight and never ends with half an emoji", emojiHit.matchStart >= 0
+                && emojiHit.preview.substring(emojiHit.matchStart, emojiHit.matchEnd).equals("TARGET")
+                && !Character.isHighSurrogate(emojiHit.preview.charAt(emojiHit.preview.length() - 1)));
+
+        ClipRepo shortcutBinding = fresh();
+        shortcutBinding.add("first", now, id); long offered = id[0];
+        shortcutBinding.add("second", now, id); long other = id[0];
+        shortcutBinding.setShortcut(offered, "code");
+        check("shortcut resolves only the offered row and key", "first".equals(shortcutBinding.textForShortcut(offered,"code"))
+                && shortcutBinding.textForShortcut(other,"code") == null);
+        shortcutBinding.setShortcut(offered, ""); shortcutBinding.setShortcut(other, "code");
+        check("moving a shortcut invalidates old row identity", shortcutBinding.textForShortcut(offered,"code") == null
+                && "second".equals(shortcutBinding.textForShortcut(other,"code")));
 
         // ---- phase 3 completion: categories, templates, paging, pin drag target
         r = fresh();

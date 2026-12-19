@@ -65,6 +65,33 @@ public class PerfActivity extends Screen {
         priv.addView(sw);
         body.addView(priv, top(16));
 
+        sectionIn("عدادات الإنتاجية", "monitoring");
+        LinearLayout productivity = card();
+        android.content.SharedPreferences prefs = Theme.prefs(this);
+        ProductivityCounters counters = ProductivityCounters.SESSION;
+        boolean totalsOn = prefs.getBoolean(ProductivityCounters.PREF_ENABLED, false);
+        counters.setEnabled(totalsOn);
+        Switch totals = new Switch(this);
+        totals.setText(L.t("عدّ العمليات في هذه الجلسة"));
+        totals.setTextColor(Color.WHITE);
+        totals.setMinHeight((int) (48 * dp));
+        totals.setChecked(totalsOn);
+        totals.setOnCheckedChangeListener((button, on) -> {
+            prefs.edit().putBoolean(ProductivityCounters.PREF_ENABLED, on).apply();
+            counters.setEnabled(on);
+            build();
+        });
+        productivity.addView(totals);
+        TextView whatsCounted = text(L.t(getString(R.string.nk_migration_perfactivity_85)),
+                12, Typeface.NORMAL, MUTED);
+        productivity.addView(whatsCounted, top(8));
+        if (totalsOn) {
+            productivity.addView(kv(L.t("تطبيقات الأدوات بعد المعاينة"), String.valueOf(counters.count(ProductivityCounters.Event.EDIT))));
+            productivity.addView(kv(L.t("دفعات كرّرها"), String.valueOf(counters.count(ProductivityCounters.Event.REPEAT_APPEND))));
+            productivity.addView(kv(L.t("تراجع عن معاينة أو دفعة"), String.valueOf(counters.count(ProductivityCounters.Event.UNDO))));
+        }
+        body.addView(productivity);
+
         sectionIn("القياسات الحية", "speed");
         LinearLayout m = card();
         for (int i = 0; i < Perf.METRICS.length; i++) {
