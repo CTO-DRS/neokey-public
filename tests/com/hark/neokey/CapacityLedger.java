@@ -121,7 +121,7 @@ public class CapacityLedger {
                 "claritymeter.engine.shipped", "panicwipe.engine.shipped", "integritycert.engine.shipped", "otpshield.engine.shipped",
                 "airseal.engine.shipped", "strip.engine.shipped", "personal.engine.shipped", "dialect.engine.shipped", "genthemes.engine.shipped",
                 "aacboard.engine.shipped", "numsmart.engine.shipped", "themechannel.engine.shipped",
-                "root.recover.shipped", "root.recover.verbs.shipped", "trim.toasts.shipped", "drift.w75_80.shipped", "dialect.correction.shipped", "dialect.vocab.shipped", "dialect.context.shipped", "dialect.synonyms.shipped", "dialect.voice.shipped", "dialect.convert.shipped", "dialect.proverbs.shipped", "dialect.soften.shipped", "dialect.occasions.shipped", "dialect.complete.shipped", "dialect.emoji.shipped", "dialect.date.shipped", "dialect.numwords.shipped", "dialect.amount.shipped", "dialect.halala.shipped", "dialect.currency.shipped", "dialect.dateconv.shipped", "dialect.scamguard.shipped", "dialect.meter.shipped", "dialect.promise.shipped", "dialect.tone.shipped", "dialect.rhythm.shipped", "dialect.iban.shipped", "dialect.link.shipped", "dialect.swap.shipped", "dialect.draft.shipped", "dialect.quran.shipped", "motion.signature.shipped", "touch.strip.shipped", "hold.motion.shipped", "strip.six.shipped", "emoji.seat.shipped", "clip.smart.shipped", "clip.act.shipped", "clip.fix.shipped", "clip.multi.shipped", "bank.mode.shipped", "bank.notice.shipped", "bank.notice.fix.shipped", "bank.notice.links.shipped", "bank.watch.shipped", "bank.restricted.help.shipped", "bank.restricted.guide.shipped"})
+                "root.recover.shipped", "root.recover.verbs.shipped", "trim.toasts.shipped", "drift.w75_80.shipped", "dialect.correction.shipped", "dialect.vocab.shipped", "dialect.context.shipped", "dialect.synonyms.shipped", "dialect.voice.shipped", "dialect.convert.shipped", "dialect.proverbs.shipped", "dialect.soften.shipped", "dialect.occasions.shipped", "dialect.complete.shipped", "dialect.emoji.shipped", "dialect.date.shipped", "dialect.numwords.shipped", "dialect.amount.shipped", "dialect.halala.shipped", "dialect.currency.shipped", "dialect.dateconv.shipped", "dialect.scamguard.shipped", "dialect.meter.shipped", "dialect.promise.shipped", "dialect.tone.shipped", "dialect.rhythm.shipped", "dialect.iban.shipped", "dialect.link.shipped", "dialect.swap.shipped", "dialect.draft.shipped", "dialect.quran.shipped", "motion.signature.shipped", "touch.strip.shipped", "hold.motion.shipped", "strip.six.shipped", "emoji.seat.shipped", "clip.smart.shipped", "clip.act.shipped", "clip.fix.shipped", "clip.multi.shipped", "bank.mode.shipped", "bank.notice.shipped", "bank.notice.fix.shipped", "bank.notice.links.shipped", "bank.watch.shipped", "bank.restricted.help.shipped", "bank.restricted.guide.shipped", "g3i.reconcile.measured", "w174.integrated.measured", "kotlin.local_assist.measured", "kotlin.gesture_class.measured", "ui.migration_resources.measured"})
             eng += Integer.parseInt(byKey.get(k)[2]);
         check("dex.claim.current", dex <= post);
         check("dex.under.ceiling", dex <= ceiling);
@@ -133,9 +133,12 @@ public class CapacityLedger {
         // W70/W71/W74 raises landed after it (the map holds the LAST row) — the
         // law is "a documented raise, submitted for ratification", any week id.
         check("ceiling.decision.ledger", byKey.containsKey("ceiling.raised")
-                && "610000".equals(byKey.get("ceiling.raised")[2])
+                && "750000".equals(byKey.get("ceiling.raised")[2])
                 && byKey.get("ceiling.raised")[3].matches("W\\d+ decision.*")
-                && byKey.get("ceiling.raised")[3].contains("submitted for owner ratification in NOTES"));
+                && byKey.get("ceiling.raised")[3].contains("owner approved 2026-12-19")
+                && byKey.get("ceiling.raised")[3].contains("DEX-BUDGET-2026-12-19")
+                && new String(Files.readAllBytes(Paths.get("NOTES.md")), StandardCharsets.UTF_8)
+                   .contains("DEX-BUDGET-2026-12-19"));
         String roadmap = new String(Files.readAllBytes(Paths.get("ROADMAP-V2.md")), StandardCharsets.UTF_8);
         check("ceiling.decision.roadmap", roadmap.contains("W54-CEILING-DECISION")
                 && roadmap.contains("W57-CEILING-RAISE")

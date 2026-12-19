@@ -71,6 +71,8 @@ public class KeyboardView extends View {
         void onGlide(String keys);
         void onTool(int id);
         void onEmojiSearch();
+        void onRepeatPick(int total);   // W131 «كررها»
+        void onLayerSwipe(String keyText, String[] alts, String act);   // W133 «طبقات الكتابة»
     }
 
     static final int SHIFT_OFF = 0, SHIFT_ON = 1, SHIFT_LOCK = 2;
@@ -94,6 +96,10 @@ public class KeyboardView extends View {
     private int soundPack = 0;
     private float soundVol = 0.5f;
     private final PressFx pfx = new PressFx();
+    private final EmojiFloatFx efloat = new EmojiFloatFx();
+    private final GestureFx gfx = new GestureFx();                   // W127 glide gather + space ripple
+    private final float[] gtrX = new float[256], gtrY = new float[256];
+    private int gtrN;
     private int fxType = -1;
 
     /** Key sound pack (0 = system) and volume 0..100. */
@@ -140,7 +146,8 @@ public class KeyboardView extends View {
     private final Paint trailP = new Paint(Paint.ANTI_ALIAS_FLAG);
     public static final int TOOL_FIXLANG = 0, TOOL_CALC = 1, TOOL_HIJRI = 2, TOOL_TRANSLATE = 3, TOOL_SPEAK = 4, TOOL_DIGITS = 5,
             TOOL_INCOGNITO = 6, TOOL_CASE = 7, TOOL_UNDO = 8, TOOL_SEARCH = 9, TOOL_SHARE = 10,
-            TOOL_WRITER = 11, TOOL_BIGKEYS = 12, TOOL_CONTRAST = 13, TOOL_MOTION = 14, TOOL_DIALECT = 15, TOOL_BANK = 16;
+            TOOL_WRITER = 11, TOOL_BIGKEYS = 12, TOOL_CONTRAST = 13, TOOL_MOTION = 14, TOOL_DIALECT = 15, TOOL_BANK = 16,
+            TOOL_LIST = 17, TOOL_SEP = 18, TOOL_REPEAT = 19, TOOL_CMD = 20, TOOL_CONTEXT = 21, TOOL_PRECISION = 22, TOOL_DIRECTION_QA = 23;
     private final List<Key> toolbar = new ArrayList<>();
     private final List<Key> suggKeys = new ArrayList<>();
     static final String CLIP_MARK = "\uE000";
@@ -204,6 +211,14 @@ public class KeyboardView extends View {
     private float downX, lastX;
     private boolean swiped, longPressed;
     private String[] altList;
+    private String[] repLabels;                 // W131: the repeat-count bar (null = hidden)
+    private GestureClass.Map gestureMap = GestureClass.Map.disabled();   // W133: per-language layer map from the service — off until it pushes one
+    private String doubleTapAct;   // W135
+    private Key lastTapKey;
+    private long lastTapAt;
+    private int[] repTotals;
+    private long repAt;
+    private final RectF repRect = new RectF();
     private int altSel;
     private final RectF altRect = new RectF();
     private long altAt;               // W118: when the alternates popup opened
@@ -267,6 +282,7 @@ public class KeyboardView extends View {
         this.rtl = rtl;
         active = null;
         altList = null;
+        repLabels = null;
         if (panel == PANEL_EMOJI || panel == PANEL_CLIP || panel == PANEL_MORE) panel = PANEL_KEYS;
         layoutAll();
         invalidate();
@@ -566,6 +582,7 @@ public class KeyboardView extends View {
         panel = p;
         active = null;
         altList = null;
+        repLabels = null;
         clipMenu = null;
         clipDelArm = false;
         if (p == PANEL_EMOJI && emojiTab == 0 && recents.isEmpty()) { emojiTab = 1; buildEmojiRows(); }
@@ -912,7 +929,13 @@ public class KeyboardView extends View {
                 {"edit_note", "مساعد المراسلات"}, {"text_increase", bigKeys ? "حجم عادي" : "تكبير المفاتيح"},
                 {"contrast", contrastOn ? "إلغاء التباين" : "تباين عالٍ"}, {"motion_off", reduceMotion ? "تشغيل الحركة" : "تقليل الحركة"},
                 {"refresh", "محوّل اللهجات"}, {"shield", "وضع البنك"},
+                {"format_list_numbered", "قوائم"}, {"vertical_distribute", "فواصل"}, {"repeat", "تكرار"}, {"bolt", "أوامر"},
+                {"sparkle", "أدوات للنص"}, {"edit", "رموز وتنسيق"},
         };
+        if (DirectionPreviewPanel.eligibleBuild(getContext())) {
+            items = java.util.Arrays.copyOf(items, items.length + 1);
+            items[items.length - 1] = new String[]{"globe", "معاينة الاتجاه (اختبار)"};
+        }
         int rows = Dialect.gridRows(items.length, 5);   // W125: rows grow with the tools; the last is padded
         for (int r = 0; r < rows; r++) {
             List<Key> row = new ArrayList<>();
@@ -1409,6 +1432,7 @@ public class KeyboardView extends View {
         if (layer >= 0) c.restoreToCount(layer);
 
         if (active != null && altList != null) animating |= drawAlts(c, now, dt);
+        if (repLabels != null) animating |= drawRepeat(c, now, dt);
         else if (popups && !gliding && active != null && active.type == Key.CHAR && panel == PANEL_KEYS) animating |= drawPreview(c, active, now);
         if (active != null && swiped && motionOn() && ((active.type == Key.SPACE && swipeCursor) || active.type == Key.DEL)) drawDrag(c, active);
         if (gliding) {
@@ -1421,6 +1445,8 @@ public class KeyboardView extends View {
         }
 
         if (pfx.busy()) animating |= pfx.draw(c, now, dp);
+        if (efloat.busy()) animating |= efloat.draw(c, now, dp, toolH);
+        if (gfx.busy()) animating |= motionOn() ? gfx.draw(c, now, dp, theme.enter) : clearGfx();
         long breathWait = -1;
         if (motionOn()) {
             if (lastType > 0 && panel == PANEL_KEYS && voiceState == 0) {
@@ -1444,6 +1470,8 @@ public class KeyboardView extends View {
             else if (breathWait > 0) postInvalidateDelayed(breathWait);   // W116 breathing Enter, ~25 fps
         }
     }
+
+    private boolean clearGfx() { gfx.clear(); return false; }
 
     private boolean step(Key k, float dt) {
         boolean ink = false;
@@ -2350,7 +2378,7 @@ public class KeyboardView extends View {
 
     private String labelFor(Key k) {
         if (k.type == Key.CHAR) {
-            String l = shiftState != SHIFT_OFF && panel == PANEL_KEYS ? k.label.toUpperCase() : k.label;
+            String l = shiftState != SHIFT_OFF && panel == PANEL_KEYS ? k.label.toUpperCase(java.util.Locale.ROOT) : k.label;
             return isMark(l) ? "ـ" + l : l;
         }
         return k.label;
@@ -2408,6 +2436,52 @@ public class KeyboardView extends View {
         }
     }
 
+    /** W133 «طبقات الكتابة»: the active layer map (per language, each direction independently disable-able). */
+    public void setGestureMap(GestureClass.Map m) {
+        gestureMap = m == null ? GestureClass.Map.disabled() : m;
+    }
+
+    /** W135: the customizable double-tap action (null = off) — the second quick tap on the same letter fires it. */
+    public void setDoubleTapAction(String act) {
+        doubleTapAct = act;
+        lastTapKey = null;
+        lastTapAt = 0;
+    }
+
+    /** W131 «كررها»: the repeat-count bar — tap a total, or touch anywhere else and it dismisses while the key press goes through. */
+    public void showRepeat(String[] labels, int[] totals) {
+        repLabels = labels;
+        repTotals = totals;
+        repAt = SystemClock.uptimeMillis();
+        if (labels != null) {
+            float h = toolH;
+            repRect.set(fullL + 12 * dp, toolH + 4 * dp, fullR - 12 * dp, toolH + 4 * dp + h);
+        }
+        invalidate();
+    }
+
+    private boolean drawRepeat(Canvas c, long now, float dt) {
+        boolean mo = motionOn();
+        long t = now - repAt;
+        float p = mo ? Motion.popIn(t) : 1f;   // same spring as the long-press popup
+        c.save();
+        c.scale(0.6f + 0.4f * p, 0.6f + 0.4f * p, repRect.centerX(), repRect.bottom);
+        drawBubble(c, repRect);
+        float cw = repRect.width() / repLabels.length;
+        boolean anim = p != 1f;
+        for (int i = 0; i < repLabels.length; i++) {
+            RectF cell = new RectF(repRect.left + i * cw + 3 * dp, repRect.top + 4 * dp,
+                    repRect.left + (i + 1) * cw - 3 * dp, repRect.bottom - 4 * dp);
+            float e = mo ? Motion.chipIn(t, i) : 1f;
+            anim |= e < 1f;
+            textP.setColor(fade(theme.popupText, e));
+            textP.setTextSize(20 * dp * clamp(scale, 0.75f, 1.1f));
+            c.drawText(repLabels[i], cell.centerX(), baseline(cell, textP) + (1f - e) * 10 * dp, textP);
+        }
+        c.restore();
+        return anim;
+    }
+
     private boolean drawAlts(Canvas c, long now, float dt) {
         boolean mo = motionOn();
         long t = now - altAt;
@@ -2430,7 +2504,7 @@ public class KeyboardView extends View {
             float e = mo ? Motion.chipIn(t, Math.abs(i - altSel)) : 1f;
             anim |= e < 1f;
             String s = altList[i];
-            if (shiftState != SHIFT_OFF) s = s.toUpperCase();
+            if (shiftState != SHIFT_OFF) s = s.toUpperCase(java.util.Locale.ROOT);
             if (isMark(s)) s = "ـ" + s;
             float on = Math.max(0f, 1f - Math.abs(altPill - i));
             textP.setColor(fade(blend(theme.popupText, theme.enterText, on), e));
@@ -2494,9 +2568,29 @@ public class KeyboardView extends View {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
-                if (active != null) release(true);
+                if (gliding) {
+                    // A new finger mid-glide cancels the trail: committing the start key
+                    // here would print it AND the whole glide word when this finger lifts.
+                    gliding = glideCand = false;
+                    trail.reset();
+                    release(false);
+                } else if (active != null) release(true);
                 float x = e.getX(idx), y = e.getY(idx);
                 if (voiceState != 0 && y < toolH) { listener.onVoice(); return true; }
+                if (repLabels != null) {   // W131: the repeat bar never swallows an ordinary key
+                    if (repRect.contains(x, y)) {
+                        int sel = (int) ((x - repRect.left) / (repRect.width() / repLabels.length));
+                        sel = Math.max(0, Math.min(repLabels.length - 1, sel));
+                        int total = repTotals[sel];
+                        repLabels = null;
+                        buzz();
+                        invalidate();
+                        listener.onRepeatPick(total);
+                        return true;
+                    }
+                    repLabels = null;
+                    invalidate();
+                }
                 Key k = find(x, y);
                 if (k == null) return true;
                 active = k;
@@ -2504,6 +2598,7 @@ public class KeyboardView extends View {
                 downX = lastX = x;
                 downY = y;
                 swiped = longPressed = false;
+                if (k != lastTapKey) { lastTapKey = null; lastTapAt = 0; }   // W135: another key breaks the double-tap chain
                 altList = null;
                 k.target = 1f;
                 k.rel = 0;
@@ -2538,6 +2633,7 @@ public class KeyboardView extends View {
                     gLast = k;
                     trail.reset();
                     trail.moveTo(x, y);
+                    gtrN = 0; gtrX[gtrN] = x; gtrY[gtrN++] = y;
                 }
                 invalidate();
                 return true;
@@ -2559,6 +2655,7 @@ public class KeyboardView extends View {
                     }
                     if (gliding) {
                         trail.lineTo(x, y);
+                        if (gtrN < gtrX.length) { gtrX[gtrN] = x; gtrY[gtrN++] = y; }
                         Key k = find(x, y);
                         if (k != null && k != gLast && isLetterKey(k)) {
                             gSeq.append(k.text);
@@ -2619,6 +2716,25 @@ public class KeyboardView extends View {
             case MotionEvent.ACTION_POINTER_UP:
                 if (gliding && active != null && e.getPointerId(idx) == activePointer) {
                     String seq = gSeq.toString();
+                    if (seq.length() == 1) {   // W133: a one-key path is a layer swipe when the classifier claims it
+                        GestureClass.Out gout = GestureClass.classify(1,
+                                e.getX(idx) - downX, e.getY(idx) - gDownY,
+                                active.rect.width(), active.rect.height(), dp, gestureMap);
+                        String gact = GestureClass.action(gout, gestureMap);
+                        if (gact != null) {
+                            String gkey = active.text;
+                            String[] galts = active.alts;
+                            gliding = glideCand = false;
+                            swiped = true;
+                            release(false);
+                            trail.reset();
+                            listener.onLayerSwipe(gkey, galts, gact);
+                            invalidate();
+                            return true;
+                        }
+                    }
+                    if (motionOn() && gLast != null && gtrN >= 2)
+                        gfx.spawnGather(gtrX, gtrY, gtrN, gLast.rect.centerX(), gLast.rect.centerY(), SystemClock.uptimeMillis());
                     gliding = glideCand = false;
                     swiped = true;
                     release(false);
@@ -2722,7 +2838,22 @@ public class KeyboardView extends View {
                 switch (k.type) {
                     case Key.CHAR:
                         if (k.text.isEmpty()) break;
-                        if (k.id == 1) listener.onEmoji(k.text); else listener.onText(k.text);
+                        if (k.id == 1) {   // emoji cell: the tapped emoji floats off the key (W125)
+                            if (motionOn()) efloat.spawn(k.text, k.rect.centerX(), k.rect.centerY(),
+                                    Math.min(k.rect.width(), k.rect.height()), SystemClock.uptimeMillis());
+                            listener.onEmoji(k.text);
+                        } else if (doubleTapAct != null && isLetterKey(k)) {
+                            long nowT = SystemClock.uptimeMillis();
+                            if (k == lastTapKey && nowT - lastTapAt <= 350) {
+                                lastTapKey = null;   // the chain ends here: a third quick tap is an ordinary tap
+                                lastTapAt = 0;
+                                listener.onLayerSwipe(k.text, k.alts, doubleTapAct);
+                            } else {
+                                lastTapKey = k;
+                                lastTapAt = nowT;
+                                listener.onText(k.text);
+                            }
+                        } else listener.onText(k.text);
                         break;
                     case Key.CLIP:
                         if (k.clip == null) break;
@@ -2734,7 +2865,10 @@ public class KeyboardView extends View {
                         break;
                     case Key.PHRASE: if (!k.text.isEmpty()) listener.onText(k.text); break;
                     case Key.SUGG: listener.onSuggestion(k.text); break;
-                    case Key.SPACE: listener.onText(" "); break;
+                    case Key.SPACE:
+                        if (motionOn() && panel == PANEL_KEYS) gfx.spawnRipple(k.rect, downX, SystemClock.uptimeMillis());
+                        listener.onText(" ");
+                        break;
                     case Key.ENTER: listener.onEnter(); break;
                     case Key.TO_SYM:
                     case Key.TO_SYM2: listener.onModeChange(k.type); break;

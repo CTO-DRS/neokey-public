@@ -39,6 +39,8 @@ import android.widget.TextView;
 /** App screen styled like modern keyboard apps: header, banner, tabs, theme grid, try-it bar. */
 public class SetupActivity extends Activity {
 
+    static final String EXTRA_COMMAND_EDITOR = "open_command_editor";
+
     private static final int BG = Glass.BG, CARD = 0xFF14171F, LINE = 0x40A78BFA, BLUE = Glass.VIOLET;
 
     private float dp;
@@ -113,8 +115,12 @@ public class SetupActivity extends Activity {
             askMic();
         }
         showTab();
+        Theme.prefs(this).registerOnSharedPreferenceChangeListener(commandChanged);
         showLastCrash();
-        if (!Theme.prefs(this).getBoolean("onboard_done", false)) root.post(() -> showOnboarding(0));
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_COMMAND_EDITOR, false)) {
+            getIntent().removeExtra(EXTRA_COMMAND_EDITOR);
+            if (b == null) root.post(this::showCmdEditor);
+        } else if (!Theme.prefs(this).getBoolean("onboard_done", false)) root.post(() -> showOnboarding(0));
     }
 
     private static final String[][] ONBOARD = {
@@ -2028,6 +2034,10 @@ public class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == COMMAND_IMPORT || req == COMMAND_EXPORT) {
+            commandDocumentResult(req, res, data);
+            return;
+        }
         if ((req == EXPORT || req == IMPORT) && res == RESULT_OK && data != null && data.getData() != null) {
             handleDoc(req, data.getData());
             return;
@@ -2396,6 +2406,43 @@ public class SetupActivity extends Activity {
         card.addView(divider());
         card.addView(toggle("الكتابة بالسحب على الحروف", "glide", true));
         card.addView(divider());
+        // W133 «طبقات الكتابة»: per-language layer gestures, each independently disable-able
+        card.addView(toggle(getString(R.string.nk_migration_setupactivity_2410), "gest_up_ar", false));
+        card.addView(divider());
+        card.addView(toggle("طبقة السحب للأسفل · الفتحة (عربي)", "gest_down_ar", false));
+        card.addView(divider());
+        card.addView(toggle(getString(R.string.nk_migration_setupactivity_2414), "gest_up_en", false));
+        card.addView(divider());
+        card.addView(toggle(getString(R.string.nk_migration_setupactivity_2416), "gest_down_en", false));
+        card.addView(divider());
+        // W135: completing the layers — right repeat, left previous letter, customizable double-tap (all opt-in)
+        card.addView(toggle(getString(R.string.nk_migration_setupactivity_2419), "gest_right_ar", false));
+        card.addView(divider());
+        card.addView(toggle(getString(R.string.nk_migration_setupactivity_2421), "gest_left_ar", false));
+        card.addView(divider());
+        card.addView(toggle(getString(R.string.nk_migration_setupactivity_2423), "gest_right_en", false));
+        card.addView(divider());
+        card.addView(toggle(getString(R.string.nk_migration_setupactivity_2425), "gest_left_en", false));
+        card.addView(divider());
+        // W137: typed quick-command triggers expand (preview-first) — opt-in
+        card.addView(toggle(getString(R.string.nk_migration_setupactivity_2428), "quickcmd", false));
+        card.addView(divider());
+        TextView newCommand = text(L.t("إضافة أمر سريع"), 14, Typeface.BOLD, 0xFF93B4FF);
+        newCommand.setMinHeight((int) (48 * dp));
+        newCommand.setGravity(Gravity.CENTER_VERTICAL);
+        newCommand.setOnClickListener(w -> showCmdEditor());
+        card.addView(newCommand);
+        card.addView(divider());
+        TextView cmdLibrary = text(L.t("الأوامر السريعة"), 14, Typeface.BOLD, 0xFF93B4FF);
+        cmdLibrary.setMinHeight((int) (48 * dp));
+        cmdLibrary.setGravity(Gravity.CENTER_VERTICAL);
+        cmdLibrary.setOnClickListener(w -> showCommandLibrary());
+        card.addView(cmdLibrary);
+        card.addView(divider());
+        card.addView(doubleTapRow(true));
+        card.addView(divider());
+        card.addView(doubleTapRow(false));
+        card.addView(divider());
         // C2 (الأسبوع 6): التبديل الذكي فصحى/لهجة — افتراضي تلقائي، الكشف لحظي بلا تخزين
         card.addView(dialectRow());
         card.addView(divider());
@@ -2403,6 +2450,13 @@ public class SetupActivity extends Activity {
         privNote.setPadding(0, (int) (8 * dp), 0, (int) (8 * dp));
         card.addView(privNote);
         content.addView(card);
+
+        section(L.t("اقتراحات من القاموس"));
+        LinearLayout assistCard = cardBox();
+        assistCard.addView(toggle(L.t("اقتراحات محلية · العربية"), LocalSuggestionAssist.PREF_AR, false));
+        assistCard.addView(divider());
+        assistCard.addView(toggle(L.t("اقتراحات محلية · الإنجليزية"), LocalSuggestionAssist.PREF_EN, false));
+        content.addView(assistCard);
 
         section("الإحساس");
         LinearLayout card2 = cardBox();
@@ -3434,6 +3488,269 @@ public class SetupActivity extends Activity {
         s.setPadding(0, (int) (12 * dp), 0, (int) (12 * dp));
         s.setOnCheckedChangeListener((b, on) -> Theme.prefs(this).edit().putBoolean(key, on).apply());
         return s;
+    }
+
+    /** Command entry belongs to an Activity window so both fields can use the soft keyboard. */
+    private void showCmdEditor() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * dp);
+        box.setPadding(pad, pad / 2, pad, 0);
+        EditText trigger = new EditText(this);
+        trigger.setSingleLine();
+        trigger.setHint(L.t("الاختصار (كلمة بلا مسافات)"));
+        EditText expansion = new EditText(this);
+        expansion.setSingleLine();
+        expansion.setHint(L.t("النص الكامل"));
+        box.addView(trigger);
+        box.addView(expansion);
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this,
+                android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("أمر جديد"))
+                .setView(box)
+                .setPositiveButton(L.t("حفظ"), null)
+                .setNegativeButton(L.t("إلغاء"), null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener(button -> {
+                    String t = trigger.getText().toString().trim(), e = expansion.getText().toString();
+                    String error = QuickCmd.validate(t, e);
+                    if (error != null) { expansion.setError(L.t(error)); return; }
+                    android.content.SharedPreferences prefs = Theme.prefs(this);
+                    String store = prefs.getString("quickcmds", "");
+                    if (QuickCmd.find(store, t) == null && QuickCmd.list(store).size() >= QuickCmd.MAX_CMDS) {
+                        trigger.setError(L.t(getString(R.string.nk_migration_setupactivity_3522)));
+                        return;
+                    }
+                    prefs.edit().putString("quickcmds", QuickCmd.add(store, t, e)).apply();
+                    android.widget.Toast.makeText(this, L.t("حُفظ الأمر"), android.widget.Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                }));
+        trigger.requestFocus();
+        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dialog.show();
+    }
+
+    private static final int COMMAND_IMPORT = 45, COMMAND_EXPORT = 46;
+    private static final String COMMAND_STORE = "quickcmds";
+    private long commandStoreRevision;
+    private CommandDoc commandDoc;
+    private Runnable refreshCommandRows;
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener commandChanged = (p, k) -> {
+        if (k == null || COMMAND_STORE.equals(k)) {
+            commandStoreRevision++;
+            if (refreshCommandRows != null) refreshCommandRows.run();
+        }
+    };
+
+    private static final class CommandDoc {
+        final int request;
+        final String store;
+        final long revision;
+        final byte[] bytes;
+        boolean awaitingPicker = true;
+        CommandDoc(int request, String store, long revision, byte[] bytes) {
+            this.request = request; this.store = store; this.revision = revision; this.bytes = bytes;
+        }
+    }
+
+    @Override protected void onDestroy() {
+        commandDoc = null;
+        refreshCommandRows = null;
+        Theme.prefs(this).unregisterOnSharedPreferenceChangeListener(commandChanged);
+        super.onDestroy();
+    }
+
+    private String commandStore() { return Theme.prefs(this).getString(COMMAND_STORE, ""); }
+
+    private void commandToast(String text) { Toast.makeText(this, L.t(text), Toast.LENGTH_SHORT).show(); }
+
+    private void showCommandLibrary() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * dp);
+        box.setPadding(pad, pad / 2, pad, 0);
+        EditText query = new EditText(this);
+        query.setHint(L.t("ابحث في الأوامر السريعة"));
+        query.setSingleLine(true);
+        query.setSaveEnabled(false);
+        query.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        if (Build.VERSION.SDK_INT >= 26) query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(QuickCmdFile.MAX_QUERY)});
+        box.addView(query);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(rows);
+        int available = getResources().getDisplayMetrics().heightPixels;
+        box.addView(scroll, new LinearLayout.LayoutParams(-1, Math.min((int) (200 * dp), available / 4)));
+        LinearLayout actions = new LinearLayout(this);
+        for (boolean importing : new boolean[]{true, false}) {
+            android.widget.Button b = new android.widget.Button(this);
+            b.setText(L.t(importing ? "استيراد ملف" : "تصدير ملف"));
+            b.setOnClickListener(v -> { if (importing) openCommandDocument(COMMAND_IMPORT, commandStore(), commandStoreRevision);
+                else confirmCommandExport(); });
+            actions.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        box.addView(actions);
+        Runnable render = () -> {
+            rows.removeAllViews();
+            java.util.List<String[]> matches = QuickCmdFile.search(commandStore(), query.getText().toString());
+            if (matches.isEmpty()) rows.addView(text(L.t("لا نتائج"), 14, Typeface.NORMAL, Color.LTGRAY));
+            for (String[] row : matches) {
+                TextView trigger = text("", 15, Typeface.BOLD, Color.WHITE);
+                trigger.setText(row[0]); // never localize user content
+                TextView expansion = text("", 14, Typeface.NORMAL, Color.LTGRAY);
+                expansion.setText(row[1]);
+                expansion.setMaxLines(2);
+                expansion.setEllipsize(TextUtils.TruncateAt.END);
+                rows.addView(trigger); rows.addView(expansion); rows.addView(divider());
+            }
+        };
+        query.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int c, int f) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { render.run(); }
+            @Override public void afterTextChanged(android.text.Editable e) { }
+        });
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this,
+                android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(L.t("الأوامر السريعة")).setView(box)
+                .setPositiveButton(L.t("إغلاق"), null).create();
+        refreshCommandRows = render;
+        render.run();
+        dialog.setOnDismissListener(d -> { if (refreshCommandRows == render) refreshCommandRows = null; });
+        dialog.show();
+    }
+
+    private void confirmCommandExport() {
+        String reviewed = commandStore();
+        long revision = commandStoreRevision;
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("تصدير ملف"))
+                .setMessage(L.t(getString(R.string.nk_migration_setupactivity_3631)))
+                .setPositiveButton(L.t("اختر مكان الحفظ"), (d, w) -> openCommandDocument(COMMAND_EXPORT, reviewed, revision))
+                .setNegativeButton(L.t("إلغاء"), null).show();
+    }
+
+    private void openCommandDocument(int request, String reviewed, long revision) {
+        if (commandDoc != null || isFinishing() || isDestroyed()) return;
+        if (revision != commandStoreRevision || !reviewed.equals(commandStore())) { commandToast("تغيّرت قائمة الاختصارات"); return; }
+        boolean write = request == COMMAND_EXPORT;
+        byte[] bytes = write ? QuickCmdFile.encode(reviewed) : null;
+        if (write && bytes == null) { commandToast("تعذر تجهيز ملف الاختصارات"); return; }
+        Intent picker = new Intent(write ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+        picker.setType("text/plain");
+        if (write) picker.putExtra(Intent.EXTRA_TITLE, "NeoKey-quick-commands.txt");
+        commandDoc = new CommandDoc(request, reviewed, revision, bytes);
+        try { startActivityForResult(picker, request); }
+        catch (RuntimeException e) { commandDoc = null; commandToast("تعذر فتح مدير الملفات"); }
+    }
+
+    private boolean commandDocCurrent(CommandDoc op) {
+        return op != null && commandDoc == op && !isFinishing() && !isDestroyed()
+                && op.revision == commandStoreRevision && op.store.equals(commandStore());
+    }
+
+    private void commandDocumentResult(int request, int result, Intent data) {
+        CommandDoc op = commandDoc;
+        if (op == null || request != op.request || !op.awaitingPicker) return;
+        op.awaitingPicker = false;
+        Uri uri = data == null ? null : data.getData();
+        if (result != RESULT_OK || uri == null || !"content".equals(uri.getScheme())) { commandDoc = null; return; }
+        if (!commandDocCurrent(op)) { commandDoc = null; commandToast("تغيّرت قائمة الاختصارات"); return; }
+        if (request == COMMAND_EXPORT) {
+            new Thread(() -> {
+                boolean ok = false;
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new java.io.IOException();
+                    out.write(op.bytes);
+                    ok = true;
+                } catch (Exception e) { ok = false; }
+                final boolean saved = ok;
+                runOnUiThread(() -> {
+                    if (commandDoc != op || isFinishing() || isDestroyed()) return;
+                    commandDoc = null;
+                    commandToast(saved ? "حُفظ ملف الاختصارات" : "تعذر حفظ ملف الاختصارات");
+                });
+            }, "NeoKeyCommandExport").start();
+            return;
+        }
+        new Thread(() -> {
+            QuickCmdFile.ImportPlan parsed = null;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                parsed = QuickCmdFile.preview(op.store, QuickCmdFile.readBounded(in));
+            } catch (Exception e) { /* Refusal is shown without mentioning path or contents. */ }
+            final QuickCmdFile.ImportPlan plan = parsed;
+            runOnUiThread(() -> {
+                if (commandDoc != op || isFinishing() || isDestroyed()) return;
+                if (!commandDocCurrent(op)) { commandDoc = null; commandToast("تغيّرت قائمة الاختصارات"); return; }
+                if (plan == null) { commandDoc = null; commandToast(getString(R.string.nk_migration_setupactivity_3690)); return; }
+                showCommandImport(op, plan);
+            });
+        }, "NeoKeyCommandImport").start();
+    }
+
+    private void showCommandImport(CommandDoc op, QuickCmdFile.ImportPlan plan) {
+        String details = L.t("تُضاف إلى القائمة") + ": " + plan.added + "\n"
+                + L.t("مطابقة لما هو محفوظ") + ": " + plan.identical + "\n"
+                + L.t("تعارضات تُترك كما هي") + ": " + plan.keptConflict + "\n"
+                + L.t("لا تتسع لها القائمة") + ": " + plan.refusedCapacity;
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this,
+                android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(L.t("معاينة الاستيراد")).setMessage(details);
+        if (plan.added > 0) builder.setPositiveButton(L.t("استيراد الجديد"), (d, w) -> applyCommandImport(op, plan))
+                .setNegativeButton(L.t("إلغاء"), null);
+        else builder.setPositiveButton(L.t("إغلاق"), null);
+        android.app.AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(d -> { if (commandDoc == op) commandDoc = null; });
+        dialog.show();
+    }
+
+    private void applyCommandImport(CommandDoc op, QuickCmdFile.ImportPlan plan) {
+        if (!commandDocCurrent(op)) {
+            if (commandDoc == op) commandDoc = null;
+            commandToast("تغيّرت قائمة الاختصارات");
+            return;
+        }
+        commandDoc = null;
+        String merged = plan.applyTo(commandStore());
+        if (merged == null) return;
+        Theme.prefs(this).edit().putString(COMMAND_STORE, merged).apply();
+        commandToast("أُضيفت الاختصارات الجديدة");
+    }
+
+    /** W135: customizable double-tap on letter keys — off until the user picks an action. */
+    private View doubleTapRow(final boolean ar) {
+        final String key = ar ? "gest_2tap_ar" : "gest_2tap_en";
+        final String[] vals = ar ? new String[]{"", "repeat", "previous", "mark"}
+                                 : new String[]{"", "repeat", "previous", "alt"};
+        final String[] names = ar ? new String[]{"مطفأ", "تكرار الحرف", "الحرف السابق", "الحركة (فتحة)"}
+                                  : new String[]{"مطفأ", "تكرار الحرف", "الحرف السابق", "الحرف البديل"};
+        final String title = ar ? "النقرة المزدوجة (عربي)" : "النقرة المزدوجة (إنجليزي)";
+        final TextView row = text(title + " · " + names[idxOf(vals, Theme.prefs(this).getString(key, ""))],
+                14, Typeface.BOLD, 0xFF93B4FF);
+        row.setMinHeight((int) (48 * dp));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setOnClickListener(v -> {
+            String cur = Theme.prefs(this).getString(key, "");
+            new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(title)
+                    .setSingleChoiceItems(names, idxOf(vals, cur), (d, w) -> {
+                        Theme.prefs(this).edit().putString(key, vals[w]).apply();
+                        row.setText(title + " · " + names[w]);
+                        d.dismiss();
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+        });
+        return row;
+    }
+
+    private static int idxOf(String[] vals, String v) {
+        for (int i = 0; i < vals.length; i++) if (vals[i].equals(v)) return i;
+        return 0;
     }
 
     // ---------------------------------------- التبديل الذكي فصحى/لهجة (item C2, week 6)

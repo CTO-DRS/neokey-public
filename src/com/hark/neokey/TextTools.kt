@@ -185,13 +185,10 @@ object TextTools {
     }
 
     /** lower -> Title -> UPPER -> lower */
-    // the Java original used the default-locale toLowerCase/toUpperCase — preserved
-    // call-for-call (the Kotlin invariant lowercase() would differ on non-invariant
-    // default-locale devices; the deprecation is suppressed, not re-interpreted)
-    @Suppress("DEPRECATION_ERROR")
+    // Locale-neutral for deterministic editor tools, including on Turkish devices.
     @JvmStatic
     fun cycleCase(s: String): String {
-        if (s == s.toLowerCase()) {
+        if (s == s.lowercase(java.util.Locale.ROOT)) {
             val b = StringBuilder()
             var start = true
             for (i in s.indices) {
@@ -200,10 +197,10 @@ object TextTools {
                 start = Character.isWhitespace(c)
             }
             val t = b.toString()
-            return if (t == s) s.toUpperCase() else t
+            return if (t == s) s.uppercase(java.util.Locale.ROOT) else t
         }
-        if (s == s.toUpperCase()) return s.toLowerCase()
-        return s.toUpperCase()
+        if (s == s.uppercase(java.util.Locale.ROOT)) return s.lowercase(java.util.Locale.ROOT)
+        return s.uppercase(java.util.Locale.ROOT)
     }
 
     @JvmStatic

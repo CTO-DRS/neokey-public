@@ -43,26 +43,42 @@ object ClipNorm {
     @JvmStatic
     fun find(raw: String?, q: String?): IntArray? {
         if (raw == null || q == null || q.isEmpty()) return null
-        val n = raw.length
-        for (start in 0 until n) {
-            if (isMark(raw[start])) continue
-            var i = start
-            var j = 0
-            while (i < n && j < q.length) {
+        val width = q.length
+        if (width > raw.length) return null
+        if (width == 1) {
+            for (i in raw.indices) {
                 val c = raw[i]
-                if (isMark(c)) {
-                    i++
-                    continue
-                }
-                if (fold(c) != q[j]) break
-                i++
-                j++
+                if (!isMark(c) && fold(c) == q[0]) return span(raw, i, i + 1)
             }
-            if (j == q.length) {
-                while (i < n && isMark(raw[i])) i++   // keep trailing tashkeel with the match
-                return intArrayOf(start, i)
-            }
+            return null
+        }
+        val prefix = IntArray(width)
+        val positions = IntArray(width)
+        var k = 0
+        for (i in 1 until width) {
+            val c = q[i]
+            while (k > 0 && q[k] != c) k = prefix[k - 1]
+            if (q[k] == c) k++
+            prefix[i] = k
+        }
+        var cursor = 0
+        var matched = 0
+        for (i in raw.indices) {
+            val c = raw[i]
+            if (isMark(c)) continue
+            val folded = fold(c)
+            positions[cursor] = i
+            cursor = if (cursor + 1 == width) 0 else cursor + 1
+            while (matched > 0 && q[matched] != folded) matched = prefix[matched - 1]
+            if (q[matched] == folded) matched++
+            if (matched == width) return span(raw, positions[cursor], i + 1)
         }
         return null
+    }
+
+    private fun span(raw: String, start: Int, end: Int): IntArray {
+        var boundary = end
+        while (boundary < raw.length && isMark(raw[boundary])) boundary++
+        return intArrayOf(start, boundary)
     }
 }

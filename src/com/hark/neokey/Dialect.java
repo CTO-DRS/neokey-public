@@ -512,6 +512,19 @@ public final class Dialect {
     }
 
     // ---- W121 الحافظة الذكية: a glance tag + a relative age on every clip card.
+
+    /** W128: Arabic-Indic and Extended Arabic-Indic digits fold to Latin, so the clip smarts read both digit sets. */
+    private static String lat(String v) {
+        StringBuilder b = null;
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i), r = c;
+            if (c >= '\u0660' && c <= '\u0669') r = (char) ('0' + (c - '\u0660'));
+            else if (c >= '\u06F0' && c <= '\u06F9') r = (char) ('0' + (c - '\u06F0'));
+            if (r != c) { if (b == null) b = new StringBuilder(v); b.setCharAt(i, r); }
+        }
+        return b == null ? v : b.toString();
+    }
+
     /** W121: the card's glance tag — 🔗 link, ✉ mail, 🏦 IBAN, 💳 card, 🪙 wallet, 🔑 one-time code, 📞 phone, 📍 place, # number; else null. */
     static String clipTag(String v) {
         if (v == null) return null;
@@ -528,7 +541,7 @@ public final class Dialect {
             if (k.equals("phone")) return "📞";
             if (k.equals("eth") || k.equals("btc") || k.equals("trx")) return "🪙";
         }
-        String c = t.replace(" ", "").replace("-", "");
+        String c = lat(t.replace(" ", "").replace("-", ""));
         if (c.matches("[0-9]{4,8}")) return "🔑";
         if (c.matches("\\+?[0-9]{9,15}")) return "📞";
         if (c.matches("[0-9.,]+")) return "#";
@@ -543,12 +556,16 @@ public final class Dialect {
         if (tag.equals("🔗") || tag.equals("📍")) {
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)(https?://|www\\.)[^\\s<>\"']+").matcher(t);
             if (!m.find()) return null;
-            String u = m.group().replaceAll("[.,;:!?)\\]،؛]+$", "");
+            String u = m.group().replaceAll("[.,;:!?\\]،؛]+$", "");
+            // a trailing ')' is a stray only when its '(' never opened inside the URL
+            int open = 0, close = 0;
+            for (int i = 0; i < u.length(); i++) { char ch = u.charAt(i); if (ch == '(') open++; else if (ch == ')') close++; }
+            while (close > open && u.endsWith(")")) { u = u.substring(0, u.length() - 1); close--; }
             return u.toLowerCase(java.util.Locale.ROOT).startsWith("www.") ? "https://" + u : u;
         }
         if (tag.equals("✉")) return "mailto:" + t;
         if (tag.equals("📞")) {
-            String c = t.replace(" ", "").replace("-", "");
+            String c = lat(t.replace(" ", "").replace("-", ""));
             if (c.matches("05[0-9]{8}")) c = "+966" + c.substring(1);
             else if (c.matches("9665[0-9]{8}")) c = "+" + c;
             return "tel:" + c;
@@ -567,7 +584,7 @@ public final class Dialect {
     static String clipMask(String v) {
         String tag = clipTag(v);
         if (tag == null) return v;
-        String c = v.trim().replace(" ", "").replace("-", "");
+        String c = lat(v.trim().replace(" ", "").replace("-", ""));
         if (tag.equals("💳")) return "•••• " + c.substring(c.length() - 4);
         if (tag.equals("🏦")) return c.substring(0, 4).toUpperCase(java.util.Locale.ROOT) + " •••• " + c.substring(c.length() - 4);
         if (tag.equals("🪙")) return c.substring(0, 6) + "…" + c.substring(c.length() - 4);
@@ -681,7 +698,7 @@ public final class Dialect {
         if (v == null) return null;
         String t = v.trim();
         if (t.length() > 70 || t.isEmpty()) return null;
-        String c = t.replace(" ", "").replace("-", "");
+        String c = lat(t.replace(" ", "").replace("-", ""));
         if (c.matches("0x[0-9a-fA-F]{40}")) return "eth";
         if (c.matches("(bc1[02-9ac-hj-np-z]{25,62})|([13][1-9A-HJ-NP-Za-km-z]{25,34})")) return "btc";
         if (c.matches("T[1-9A-HJ-NP-Za-km-z]{33}")) return "trx";
@@ -698,7 +715,7 @@ public final class Dialect {
     static boolean clipSwap(String prev, long dtMs, String now) {
         String k = clipKind(prev);
         if (k == null || !k.equals(clipKind(now)) || dtMs < 0) return false;
-        String a = prev.trim().replace(" ", "").replace("-", ""), b = now.trim().replace(" ", "").replace("-", "");
+        String a = lat(prev.trim().replace(" ", "").replace("-", "")), b = lat(now.trim().replace(" ", "").replace("-", ""));
         if (a.equalsIgnoreCase(b)) return false;
         if (dtMs <= 3000) return true;
         return dtMs <= 600000 && a.length() > 12 && b.length() == a.length()
@@ -1216,7 +1233,7 @@ public final class Dialect {
      *  dictionary wins, else a rule pass for tokens with an Arabizi digit; English
      *  texting (4, 8, a leading 2: «b4», «gr8», «2day») and plain words stay null. */
     static String arabizi(String t, Map<String, String> dict) {
-        t = t.toLowerCase();
+        t = t.toLowerCase(java.util.Locale.ROOT);
         String d = dict.get(t);
         int n = t.length(), dg = 0;
         for (int i = 0; i < n; i++) {

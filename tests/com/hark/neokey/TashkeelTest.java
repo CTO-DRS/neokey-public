@@ -88,8 +88,46 @@ public class TashkeelTest {
         return Arrays.equals(a, want);
     }
 
+    private static void selectionPreviews() {
+        TashkeelEngine e = TashkeelEngine.load(good());
+        String mix = "كتاب، علم\nabc ١٢ 😀 كِتاب unknown";
+        check("selection only marks one attested spelling and preserves mixed text",
+                "كِتَاب، علم\nabc ١٢ 😀 كِتاب unknown".equals(TashkeelEngine.previewSelection(mix, 0, mix.length(), e, 2)));
+        check("selected subrange leaves surrounding text out",
+                "كِتَاب".equals(TashkeelEngine.previewSelection("هنا كتاب فقط", 4, 8, e, 2)));
+        for (String s : new String[]{"علم", "كِتاب", "كتـاب", "كتاب\u200D", "كتآب", "كتاب_1", "abcكتاب",
+                "عبر/كتاب", "abc@كتاب", "كتاب\u0653", "كتاب١", "لايوجد"}) {
+            check("untouched selection " + s, TashkeelEngine.previewSelection(s, 0, s.length(), e, 2) == null);
+        }
+        check("split word at left is refused", TashkeelEngine.previewSelection("بكتاب", 1, 5, e, 2) == null);
+        check("split word at right is refused", TashkeelEngine.previewSelection("كتابك", 0, 4, e, 2) == null);
+        check("split emoji surrogate is refused", TashkeelEngine.previewSelection("😀كتاب", 1, 6, e, 2) == null);
+        check("no selection-mode changes when off or ambiguous", TashkeelEngine.previewSelection("كتاب", 0, 4, e, 0) == null
+                && TashkeelEngine.previewSelection("كتاب", 0, 4, e, 1) == null);
+        check("detached engine is quiet", TashkeelEngine.previewSelection("كتاب", 0, 4, null, 2) == null);
+        String longText = String.format("%401s", "كتاب");
+        check("selection cap enforced", TashkeelEngine.previewSelection(longText, 0, longText.length(), e, 2) == null);
+        String mixed = "كتاب، كِتَاب";
+        String preview = TashkeelEngine.previewSelection(mixed, 0, mixed.length(), e, 2);
+        check("pre-marked output is idempotent", preview != null && TashkeelEngine.previewSelection(preview, 0, preview.length(), e, 2) == null);
+    }
+
+    private static void removalPreviews() {
+        String vowels = "عِلْمٌ، كِتَابٌ";
+        check("removal edits only simple marks in exact range", "علم، كتاب".equals(TashkeelEngine.previewMarkRemoval(vowels, 0, vowels.length())));
+        String keep = "ا\u0654َ ا\u0653ُ ه\u0670َ ق\u06D6ْ";
+        check("removal preserves letter identity and Quran mark", "ا\u0654 ا\u0653 ه\u0670 ق\u06D6".equals(TashkeelEngine.previewMarkRemoval(keep, 0, keep.length())));
+        for (String s : new String[]{"عِلْمabc", "1عِلْم", "ا\u0654", "علم", "عِلْم@abc", "عِ\u200Dلْم"})
+            check("removal leaves unmodified or mixed token", TashkeelEngine.previewMarkRemoval(s, 0, s.length()) == null);
+        check("removal rejects partial Arabic token", TashkeelEngine.previewMarkRemoval("بعِلْم", 1, 6) == null);
+        check("removal rejects surrogate cut", TashkeelEngine.previewMarkRemoval("😀عِلْم", 1, 7) == null);
+        check("removal leaves unrelated accented Latin intact", "crème كتاب".equals(TashkeelEngine.previewMarkRemoval("crème كِتَاب", 0, 12)));
+    }
+
     public static void main(String[] args) {
         run();
+        selectionPreviews();
+        removalPreviews();
         System.out.println("RESULT " + pass + " passed, " + fail + " failed");
         if (fail > 0) {
             System.out.println("TSXTEST_FAILED checks=" + (pass + fail));

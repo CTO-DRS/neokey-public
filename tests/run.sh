@@ -73,13 +73,17 @@ SRC="src/com/hark/neokey/ClipItem.java src/com/hark/neokey/ClipRepo.java src/com
  src/com/hark/neokey/NQF.java src/com/hark/neokey/NNet.java src/com/hark/neokey/Predictor.java \
  src/com/hark/neokey/RootEngine.java src/com/hark/neokey/TashkeelEngine.java src/com/hark/neokey/GrammarNudge.java src/com/hark/neokey/AdaptEngine.java src/com/hark/neokey/AirSeal.java src/com/hark/neokey/IntegrityCert.java src/com/hark/neokey/PanicWipe.java src/com/hark/neokey/ClarityMeter.java src/com/hark/neokey/GenThemes.java src/com/hark/neokey/AACBoard.java src/com/hark/neokey/DialectPack.java src/com/hark/neokey/ThemeChannel.java src/com/hark/neokey/SyncV2.java src/com/hark/neokey/StoreV2.java \
  src/com/hark/neokey/Dialect.java src/com/hark/neokey/Assistant.java src/com/hark/neokey/NetGate.java \
- src/com/hark/neokey/KeyGuard.java \
+ src/com/hark/neokey/KeyGuard.java src/com/hark/neokey/EditorPrivacy.java src/com/hark/neokey/ClipboardEditor.java \
  src/com/hark/neokey/DialectAdapt.java src/com/hark/neokey/Motion.java \
  src/com/hark/neokey/SyncVault.java src/com/hark/neokey/SyncServerSim.java \
  src/com/hark/neokey/SyncState.java src/com/hark/neokey/SyncClient.java \
  src/com/hark/neokey/SyncRestTransport.java \
  src/com/hark/neokey/SpkiPins.java src/com/hark/neokey/PinnedTls.java \
- src/com/hark/neokey/ThemePack.java src/com/hark/neokey/Economy.java \
+ src/com/hark/neokey/ThemePack.java src/com/hark/neokey/Economy.java src/com/hark/neokey/ArabicNumberWords.java src/com/hark/neokey/ReadyDateTime.java src/com/hark/neokey/CaretContext.java src/com/hark/neokey/DigitTarget.java src/com/hark/neokey/EmojiPhrases.java \
+ src/com/hark/neokey/SendScan.java \
+ src/com/hark/neokey/RepeatOffer.java \
+ src/com/hark/neokey/TextList.java \
+ src/com/hark/neokey/QuickCmd.java src/com/hark/neokey/QuickCmdFile.java src/com/hark/neokey/ContextTools.java src/com/hark/neokey/PrecisionInput.java src/com/hark/neokey/StructuredDraft.java src/com/hark/neokey/WritingProvider.java src/com/hark/neokey/WriterRequest.java src/com/hark/neokey/TextSkills.java src/com/hark/neokey/ProductivityCounters.java \
  src/com/hark/neokey/NqfPort.java src/com/hark/neokey/CommunityDict.java \
  src/com/hark/neokey/StoreUi.java src/com/hark/neokey/PaymentProvider.java src/com/hark/neokey/DictSign.java \
  $(find tests -name '*.java' -not -name 'SignedApk*')$APKSIG_FILES"
@@ -101,6 +105,7 @@ ci/source_ref_gate.sh
 
 # ---- run: suite 1 (clipboard) + suite 2 (hot core) + suite 3 (dialect C1) + suite 4 (C2+D1 week 6) ----
 java -cp build/test:$JAR com.hark.neokey.ClipRepoTest
+java -cp build/test:$JAR com.hark.neokey.ClipNormSearchTest
 java -cp build/test:$JAR com.hark.neokey.EngineHarness
 java -cp build/test:$JAR com.hark.neokey.RootEngineTest
 java -cp build/test:$JAR com.hark.neokey.TashkeelTest
@@ -121,13 +126,39 @@ java -cp build/test:$JAR com.hark.neokey.ThemeChannelTest
 java -cp build/test:$JAR com.hark.neokey.SyncV2Test
 java -cp build/test:$JAR com.hark.neokey.StoreV2Test
 java -cp build/test:$JAR com.hark.neokey.CoreTests
+java -cp build/test:$JAR com.hark.neokey.DictionaryOrderTest
 java -cp build/test:$JAR com.hark.neokey.DialectTest
+java -cp build/test:$JAR com.hark.neokey.DialectToolsTest
+java -cp build/test:$JAR com.hark.neokey.GestureFxTest
+java -cp build/test:$JAR com.hark.neokey.ClipDigitsTest
+java -cp build/test:$JAR com.hark.neokey.SendScanTest
+java -cp build/test:$JAR com.hark.neokey.RepeatOfferTest
+java -cp build/test:$JAR com.hark.neokey.GestureClassTest
+java -cp build/test:$JAR com.hark.neokey.GestureClassParity
+java -cp build/test:$JAR com.hark.neokey.TextListTest
+java -cp build/test:$JAR com.hark.neokey.QuickCmdTest
+java -cp build/test:$JAR com.hark.neokey.QuickCmdFileTest
+java -cp build/test:$JAR com.hark.neokey.ContextToolsTest
+java -cp build/test:$JAR com.hark.neokey.SelectionStatsTest
+java -cp build/test:$JAR com.hark.neokey.SelectionStatsParity
+java -cp build/test:$JAR com.hark.neokey.NumberDateToolsTest
+java -cp build/test:$JAR com.hark.neokey.CaretContextTest
+java -cp build/test:$JAR com.hark.neokey.PrecisionInputTest
+java -cp build/test:$JAR com.hark.neokey.StructuredDraftTest
+java -cp build/test:$JAR com.hark.neokey.WritingProviderTest
+java -cp build/test:$JAR com.hark.neokey.LocalSuggestionAssistTest
+java -cp build/test:$JAR com.hark.neokey.LocalAssistParity
+java -cp build/test:$JAR com.hark.neokey.WriterRequestTest
+java -cp build/test:$JAR com.hark.neokey.TextSkillsTest
+java -cp build/test:$JAR com.hark.neokey.ProductivityCountersTest
 java -cp build/test:$JAR com.hark.neokey.DialectAdaptTest
 java -cp build/test:$JAR com.hark.neokey.DialectCorrGate   # W87: dialect-respecting correction
 java -cp build/test:$JAR com.hark.neokey.SmartSwitchTest
 java -cp build/test:$JAR com.hark.neokey.AssistantTest
 java -cp build/test:$JAR com.hark.neokey.NetGateTest
 java -cp build/test:$JAR com.hark.neokey.KeyGuardTest
+java -cp build/test:$JAR com.hark.neokey.EditorPrivacyTest
+java -cp build/test:$JAR com.hark.neokey.ClipboardEditorTest
 java -cp build/test:$JAR com.hark.neokey.SyncVaultTest
 java -cp build/test:$JAR com.hark.neokey.SyncClientTest
 java -cp build/test:$JAR com.hark.neokey.ThemePackTest
@@ -137,6 +168,11 @@ java -cp build/test:$JAR com.hark.neokey.CommunityDictTest
 java -cp build/test:$JAR com.hark.neokey.StoreUiTest
 java -cp build/test:$JAR com.hark.neokey.PaymentProviderTest
 java -cp build/test:$JAR com.hark.neokey.PlayProviderTest
+java -cp build/test:$JAR com.hark.neokey.TextToolsTest
+java -cp build/test:$JAR com.hark.neokey.ClipTextTest
+java -cp build/test:$JAR com.hark.neokey.EnginesTest
+java -cp build/test:$JAR com.hark.neokey.FloatFxTest
+java -cp build/test:$JAR com.hark.neokey.EmojiPhrasesTest
 java -cp build/test:$JAR com.hark.neokey.SyncServerPackTest
 java -cp build/test:$JAR com.hark.neokey.PreflightTest
 java -cp build/test:$JAR com.hark.neokey.RebuildDrillTest
@@ -156,10 +192,10 @@ else
   echo "SKIP SignedApkTest (tools/apksig.jar absent — see docs/R8.md; the SIGNEDAPK gate requires it)"
 fi
 # audit F6 (2026-11-15): the per-suite RESULT lines include embedded gate
-# checks; the documented tally (tests 2537/0) counts tests only —
+# checks; the documented tally (tests 2600/0) counts tests only —
 # both measures must show zero failed. Reached only on a full green run.
 # F9 (2026-11-16): this note must NOT carry the literal «RESULT » — EvAudit's
 # log-shape law collects every log line containing it and demands the strict
 # «RESULT N passed, M failed» shape (the drill's inner evaudit refused
 # log.result_line until this reword — the F6 note itself was the poison).
-echo "BATTERY_END note: the sums above include embedded gate checks — the documented tally (tests 2537/0) counts tests only; zero failed is the bar on both measures."
+echo "BATTERY_END note: the sums above include embedded gate checks — the documented tally (tests 2600/0) counts tests only; zero failed is the bar on both measures."
