@@ -8,32 +8,33 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   gates:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
 
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
 
-      - name: Fetch JVM test dependencies
+      - name: Provision and verify the pinned PR proof toolchain
         run: |
-          mkdir -p tools
-          curl -fsSLo tools/sqlite-jdbc.jar https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.54.1.0/sqlite-jdbc-3.54.1.0.jar
-          curl -fsSLo tools/slf4j-api.jar  https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.20/slf4j-api-2.0.20.jar
-
-      - name: "Install Kotlin compiler (S1: JVM tests and equivalence gate)"
-        run: |
-          curl -fsSLo /tmp/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip
-          mkdir -p tools/kotlinc && unzip -oq /tmp/kotlin-compiler.zip -d tools/kotlinc
-          cp tools/kotlinc/kotlinc/lib/kotlin-stdlib.jar tools/kotlin-stdlib.jar
+          ci/rebuild.sh provision
+          ci/rebuild_gate.sh --print-pins > /tmp/neokey-ci-tool-pins.sha256
+          test "$(wc -l < /tmp/neokey-ci-tool-pins.sha256)" -eq 10
+          (cd tools && sha256sum --check --strict /tmp/neokey-ci-tool-pins.sha256)
           echo "$PWD/tools/kotlinc/kotlinc/bin" >> "$GITHUB_PATH"
 
       - name: Install ripgrep (the secrets audit and the probe require it — week 31 fix — the audit was silently green without it)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
 
-      - name: Pipeline gates — JVM-only mode (audit + tests + perf budgets; week 31 fix — SKIP_BUILD=1 — this job has no SDK pieces, the hosted ANDROID_SDK_ROOT made stage_build run and fail red since week 29)
+      - name: Run full proof gates with the repository drill fixture (no production credentials)
+        # Only the standalone SDK compile and publication checks are skipped here.
+        # R8, drill signing, artifact preflight and evidence validation still run.
         run: SKIP_BUILD=1 ci/pipeline.sh
 
       - name: Upload pipeline log
@@ -46,6 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
 
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
